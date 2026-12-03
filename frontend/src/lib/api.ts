@@ -1,0 +1,105 @@
+import { getToken, onUnauthorized, type Scope } from './auth'
+import type { TeacherAccount, TeacherMe } from './types'
+
+export const BASE = (import.meta.env.VITE_API_BASE ?? 'http://localhost:8000').replace(/\/+$/, '')
+
+export class ApiError extends Error {
+  /** `detail` is the body's `detail` (what the message is made from); `body` is the whole parsed
+   *  body, for a refusal that carries more beside it. */
+  constructor(readonly status: number, readonly detail: unknown, readonly body: unknown = null) {
+    super(detailText(detail))
+    this.name = 'ApiError'
+  }
+}
+
+/** The backend sends a string `detail` for what it refuses itself and an array of
+ *  {loc, msg} for a FastAPI validation 422; interpolating the array prints [object Object]. */
+function detailText(d: unknown): string {
+  if (typeof d === 'string') return d
+  if (Array.isArray(d)) {
+    return d
+      .map((e: { loc?: unknown[]; msg?: string }) =>
+        `${(e.loc ?? []).slice(1).join('.') || 'request'}: ${e.msg ?? 'invalid'}`)
+      .join('; ')
+  }
+  return 'request failed'
+}
+
+export async function failure(res: Response): Promise<ApiError> {
+  let body: unknown = null
+  try { body = await res.json() } catch { /* empty or non-JSON body */ }
+  const detail = body !== null && typeof body === 'object' && 'detail' in body ? body.detail : 'request failed'
+  return new ApiError(res.status, detail, body)
+}
+
+/** Sends the scope's bearer. Throws ApiError on non-2xx; a 401 clears that scope's token
+ *  and announces it before throwing. `body` may be FormData (multipart: the browser sets
+ *  the Content-Type and its boundary, so none is set here) or anything JSON-serialisable. */
+async function send(
+  scope: Scope, method: string, path: string, body?: unknown, init: RequestInit = {},
+): Promise<Response> {
+  const headers = new Headers(init.headers)
+  const token = getToken(scope)
+  if (token) headers.set('Authorization', `Bearer ${token}`)
+  let payload: BodyInit | undefined
+  if (body instanceof FormData) payload = body
+  else if (body !== undefined) {
+    headers.set('Content-Type', 'application/json')
+    payload = JSON.stringify(body)
+  }
+  const res = await fetch(`${BASE}${path}`, { ...init, method, headers, body: payload })
+  if (!res.ok) {
+    if (res.status === 401) onUnauthorized(scope)
+    throw await failure(res)
+  }
+  return res
+}
+
+export async function request<T>(
+  scope: Scope, method: string, path: string, body?: unknown, init?: RequestInit,
+): Promise<T> {
+  const res = await send(scope, method, path, body, init)
+  if (res.status === 204) return undefined as T
+  return res.json()
+}
+
+/** Signing in happens before any identity exists. Deliberately not request(): that reads a
+ *  token from storage whenever one is present, and a teacher testing a student sign-in in
+ *  another tab must never have theirs attached. A separate function leaves no flag to forget. */
+async function publicRequest<T>(method: string, path: string, body: unknown): Promise<T> {
+  const res = await fetch(`${BASE}${path}`, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) throw await failure(res)
+  return res.json()
+}
+
+const t = <T>(method: string, path: string, body?: unknown, init?: RequestInit) =>
+  request<T>('teacher', method, path, body, init)
+
+export const api = {
+  /** Public sign-in routes (`/api/signin*`, Task 4): no bearer is sent, and they may carry a
+   *  student id, which the student routes below never do. */
+  signin: {},
+
+  /** No function here takes a class, run or student id: the backend reads all three from the
+   *  bearer token. api.test.ts calls every function in this object with stub arguments and fails
+   *  if any path, query or body carries `class_id`, `run_id` or `student_id`. */
+  student: {},
+
+  /** The teacher's console: ids go in the URL path, never a body or query string. */
+  teacher: {
+    login: (username: string, password: string) =>
+      publicRequest<{ token: string }>('POST', '/api/teacher/login', { username, password }),
+    me: () => t<TeacherMe>('GET', '/api/teacher/me'),
+    /** The admin's alone (403 otherwise): the teacher accounts. */
+    accounts: {
+      list: () => t<TeacherAccount[]>('GET', '/api/teacher/accounts'),
+      create: (username: string, password: string) =>
+        t<{ id: number }>('POST', '/api/teacher/accounts', { username, password }),
+      delete: (teacherId: number) => t<void>('DELETE', `/api/teacher/accounts/${teacherId}`),
+    },
+  },
+}

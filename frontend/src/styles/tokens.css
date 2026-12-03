@@ -1,0 +1,79 @@
+/* Brand tokens — docs/brand.md is the source of truth for every value.
+ * Light is the bare :root default; dark overrides arrive two ways that
+ * must stay in lockstep:
+ *   1. [data-theme="dark"]            — the user's explicit toggle
+ *   2. prefers-color-scheme: dark     — the OS default, only while no
+ *      explicit choice is stamped (guarded by :not([data-theme="light"]))
+ * Edit dark values in BOTH blocks or the toggle and the OS default drift. */
+
+:root {
+  --bg: #f6f8f7;
+  --surface: #ffffff;
+  --border: #dfe6e2;
+  --text: #1a2420;
+  --heading: #101816;
+  --muted: #5b6b66;
+  --accent: #0d9488;
+  --accent-hover: #0b7a70;
+  --accent-soft: #d9f2ee;
+  --ok: #15803d;
+  --warn: #b45309;
+  --warn-soft: #f5e7dd;
+  --danger: #dc2626;
+  --danger-soft: #fae1e1;
+
+  /* The gradient is the brand and never varies by theme. */
+  --grad-green: #96f2b4;
+  --grad-teal: #2dd4bf;
+  --grad-blue: #3b82f6;
+  --gradient-y: linear-gradient(180deg, var(--grad-green) 0%, var(--grad-teal) 55%, var(--grad-blue) 100%);
+  --gradient-x: linear-gradient(90deg, var(--grad-green) 0%, var(--grad-teal) 45%, var(--grad-blue) 100%);
+  --gradient-mark: linear-gradient(135deg, var(--grad-green) 0%, var(--grad-teal) 55%, var(--grad-blue) 100%);
+  --on-gradient: #06110d;
+
+  /* Overlay scrim (e.g. the hung-preview veil): dark glass in both
+   * themes, so its text is fixed near-white rather than theme-flipped. */
+  --scrim: rgba(6, 17, 13, 0.74);
+  --on-scrim: #f4f6f8;
+
+  --radius: 10px;
+  --display: 'Sora Variable', ui-sans-serif, system-ui, sans-serif;
+  --sans: 'Instrument Sans Variable', ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: 'JetBrains Mono Variable', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+[data-theme="dark"] {
+  --bg: #0b0d0f;
+  --surface: #121518;
+  --border: #1f2429;
+  --text: #e9ecef;
+  --heading: #f4f6f8;
+  --muted: #9aa3ac;
+  --accent: #5eead4;
+  --accent-hover: #99f6e4;
+  --accent-soft: #12312d;
+  --ok: #4ade80;
+  --warn: #fbbf24;
+  --warn-soft: #352808;
+  --danger: #f87171;
+  --danger-soft: #341818;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0b0d0f;
+    --surface: #121518;
+    --border: #1f2429;
+    --text: #e9ecef;
+    --heading: #f4f6f8;
+    --muted: #9aa3ac;
+    --accent: #5eead4;
+    --accent-hover: #99f6e4;
+    --accent-soft: #12312d;
+    --ok: #4ade80;
+    --warn: #fbbf24;
+    --warn-soft: #352808;
+    --danger: #f87171;
+    --danger-soft: #341818;
+  }
+}

@@ -1,0 +1,36 @@
+/* Element defaults. Every value is a token from tokens.css; nothing here is a literal colour. */
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+}
+
+h1, h2, h3 {
+  font-family: var(--display);
+  color: var(--heading);
+  letter-spacing: -0.02em;
+}
+
+a { color: var(--accent); }
+a:hover { color: var(--accent-hover); }
+
+code, pre, kbd { font-family: var(--mono); }
+
+/* Screen-reader-only text. */
+.sr-only {
+  position: absolute;
+  width: 1px; height: 1px;
+  padding: 0; margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
