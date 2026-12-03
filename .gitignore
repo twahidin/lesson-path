@@ -1,0 +1,13 @@
+.superpowers/
+.env
+node_modules/
+dist/
+files/
+*.sqlite
+*.sqlite-*
+__pycache__/
+.venv/
+test-results/
+playwright-report/
+.pytest_cache/
+.DS_Store
