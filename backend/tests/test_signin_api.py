@@ -29,6 +29,11 @@ def _wrong(roster_class, i=0):
     return "0000" if _pin(roster_class, i) != "0000" else "1111"
 
 
+def conn_row(sid):
+    row = students.get(sid)
+    return (row["failed_pins"], row["locked_until"])
+
+
 def test_fifth_wrong_pin_locks_for_five_minutes(client, roster_class, clock_at):
     code, sid = roster_class.code, roster_class.ids[0]
     db.set_clock(lambda: clock_at(timedelta(0)))
@@ -54,6 +59,11 @@ def test_locked_student_wrong_pin_adds_no_failure_and_expiry_gives_fresh_tries(
     for _ in range(5):
         _post(client, code, sid, _wrong(roster_class))
     assert _post(client, code, sid, _wrong(roster_class)).status_code == 423
+    locked = conn_row(sid)
+    # still locked, a wrong PIN: no extra failure, and the lock is not extended
+    r = _post(client, code, sid, _wrong(roster_class))
+    assert r.status_code == 423
+    assert conn_row(sid) == locked == (5, r.json()["until"])
     db.set_clock(lambda: clock_at(timedelta(minutes=6)))
     r = _post(client, code, sid, _wrong(roster_class))
     assert r.status_code == 401 and r.json()["tries_left"] == 4  # a fresh five, not stuck at 5
