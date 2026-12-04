@@ -1,0 +1,118 @@
+"""A class's students and their PINs."""
+
+import secrets
+import sqlite3
+from typing import Any
+
+from app import db
+from app.core import names
+from app.core.errors import Blocked
+from app.services.roster import RosterError, RosterLine
+
+PIN_LENGTH = 4
+MAX_FAILED = 5
+LOCK_MINUTES = 5
+
+
+def _random_pin() -> str:
+    return f"{secrets.randbelow(10 ** PIN_LENGTH):0{PIN_LENGTH}d}"
+
+
+def _clean_name(raw: str) -> str:
+    name = names.clean(raw)
+    if not name or len(name) > names.MAX_NAME:
+        raise ValueError(f"a name is 1 to {names.MAX_NAME} characters")
+    return name
+
+
+def _insert(conn: sqlite3.Connection, class_id: int, name: str, ref: str) -> int:
+    cur = conn.execute(
+        "INSERT INTO students (class_id, name, name_key, student_ref, pin, created_at)"
+        " VALUES (?, ?, ?, ?, ?, ?)",
+        (class_id, name, names.key(name), ref, _random_pin(), db.now()),
+    )
+    return int(cur.lastrowid)  # type: ignore[arg-type]
+
+
+def _taken(conn: sqlite3.Connection, class_id: int) -> set[str]:
+    return {
+        r[0] for r in conn.execute("SELECT name_key FROM students WHERE class_id = ?", (class_id,))
+    }
+
+
+def add_many(class_id: int, lines: list[RosterLine]) -> list[int]:
+    """Add every line or none: RosterError when a name is already in the class."""
+    with db.transaction() as conn:
+        taken = _taken(conn, class_id)
+        problems = [
+            f"Line {i}: {line.name} is already in this class"
+            for i, line in enumerate(lines, start=1)
+            if names.key(names.clean(line.name)) in taken
+        ]
+        if problems:
+            raise RosterError(problems)
+        return [_insert(conn, class_id, names.clean(l.name), l.student_ref) for l in lines]
+
+
+def add(class_id: int, name: str, student_ref: str = "") -> int:
+    """ValueError for a name that is empty or too long; Blocked when it is already taken."""
+    name = _clean_name(name)
+    with db.transaction() as conn:
+        if names.key(name) in _taken(conn, class_id):
+            raise Blocked(f"{name} is already in this class")
+        return _insert(conn, class_id, name, student_ref.strip())
+
+
+def _in_class(conn: sqlite3.Connection, class_id: int, student_id: int) -> None:
+    row = conn.execute(
+        "SELECT 1 FROM students WHERE id = ? AND class_id = ?", (student_id, class_id)
+    ).fetchone()
+    if row is None:
+        raise LookupError("student not found")
+
+
+def remove(class_id: int, student_id: int) -> None:
+    with db.transaction() as conn:
+        _in_class(conn, class_id, student_id)
+        conn.execute("DELETE FROM students WHERE id = ?", (student_id,))
+
+
+def reset_pin(class_id: int, student_id: int) -> str:
+    """A fresh PIN; any lock and wrong-PIN count go with the old one."""
+    with db.transaction() as conn:
+        _in_class(conn, class_id, student_id)
+        pin = _random_pin()
+        conn.execute(
+            "UPDATE students SET pin = ?, failed_pins = 0, locked_until = NULL WHERE id = ?",
+            (pin, student_id),
+        )
+    return pin
+
+
+def unlock(class_id: int, student_id: int) -> None:
+    with db.transaction() as conn:
+        _in_class(conn, class_id, student_id)
+        conn.execute(
+            "UPDATE students SET failed_pins = 0, locked_until = NULL WHERE id = ?", (student_id,)
+        )
+
+
+def list_for(class_id: int) -> list[dict[str, Any]]:
+    conn = db.connect()
+    try:
+        rows = conn.execute(
+            "SELECT id, name, student_ref, pin, locked_until FROM students WHERE class_id = ?"
+            " ORDER BY id",
+            (class_id,),
+        ).fetchall()
+    finally:
+        conn.close()
+    return [dict(r) for r in rows]
+
+
+def get(student_id: int) -> sqlite3.Row | None:
+    conn = db.connect()
+    try:
+        return conn.execute("SELECT * FROM students WHERE id = ?", (student_id,)).fetchone()
+    finally:
+        conn.close()
