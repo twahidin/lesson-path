@@ -1,5 +1,5 @@
 import { getToken, onUnauthorized, type Scope } from './auth'
-import type { TeacherAccount, TeacherMe } from './types'
+import type { ClassDetail, ClassSummary, StudentRow, TeacherAccount, TeacherMe } from './types'
 
 export const BASE = (import.meta.env.VITE_API_BASE ?? 'http://localhost:8000').replace(/\/+$/, '')
 
@@ -107,6 +107,27 @@ export const api = {
       create: (username: string, password: string) =>
         t<{ id: number }>('POST', '/api/teacher/accounts', { username, password }),
       delete: (teacherId: number) => t<void>('DELETE', `/api/teacher/accounts/${teacherId}`),
+    },
+    /** The teacher's own classes. Another teacher's id answers 404. `importRoster` answers 422
+     *  with `detail: {problems: string[]}` when any line is refused (nothing is added then). */
+    classes: {
+      list: () => t<ClassSummary[]>('GET', '/api/teacher/classes'),
+      create: (name: string) =>
+        t<{ id: number; name: string; code: string }>('POST', '/api/teacher/classes', { name }),
+      get: (cid: number) => t<ClassDetail>('GET', `/api/teacher/classes/${cid}`),
+      rename: (cid: number, name: string) =>
+        t<{ id: number; name: string }>('PATCH', `/api/teacher/classes/${cid}`, { name }),
+      remove: (cid: number) => t<void>('DELETE', `/api/teacher/classes/${cid}`),
+      importRoster: (cid: number, text: string) =>
+        t<StudentRow[]>('POST', `/api/teacher/classes/${cid}/roster`, { text }),
+      addStudent: (cid: number, name: string, studentRef: string) =>
+        t<StudentRow>('POST', `/api/teacher/classes/${cid}/students`, { name, student_ref: studentRef }),
+      removeStudent: (cid: number, sid: number) =>
+        t<void>('DELETE', `/api/teacher/classes/${cid}/students/${sid}`),
+      resetPin: (cid: number, sid: number) =>
+        t<{ pin: string }>('POST', `/api/teacher/classes/${cid}/students/${sid}/pin`),
+      unlock: (cid: number, sid: number) =>
+        t<void>('POST', `/api/teacher/classes/${cid}/students/${sid}/unlock`),
     },
   },
 }

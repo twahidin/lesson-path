@@ -3,8 +3,11 @@ import { RequireAuth } from '../../components/RequireAuth'
 import { clearTeacherToken } from '../../lib/auth'
 import '../../styles/console.css'
 import AccountsPage from './AccountsPage'
+import ClassesPage from './ClassesPage'
+import ClassPage from './ClassPage'
 import LoginPage from './LoginPage'
 import { MeProvider, useIsAdmin } from './me'
+import PinSheet from './PinSheet'
 import { Wordmark } from './Wordmark'
 
 /** The signed-in frame: a header with the way home (and, for the admin, to the teacher
@@ -34,9 +37,16 @@ function Console() {
   )
 }
 
-// Placeholder: Task 5 replaces it with the classes list.
+// Task 9 adds Lessons beside Classes.
 function Home() {
-  return <div className="page-head"><h1>Your classes</h1></div>
+  return (
+    <>
+      <div className="page-head"><h1>Your workspace</h1></div>
+      <ul className="link-list">
+        <li><Link to="/teacher/classes">Classes</Link></li>
+      </ul>
+    </>
+  )
 }
 
 /** Mounted lazily at /teacher/*, so students never download any of this. */
@@ -45,8 +55,11 @@ export default function Teacher() {
     <Routes>
       <Route path="login" element={<LoginPage />} />
       <Route element={<RequireAuth scope="teacher"><MeProvider><Outlet /></MeProvider></RequireAuth>}>
+        <Route path="classes/:cid/pins" element={<PinSheet />} />
         <Route element={<Console />}>
           <Route index element={<Home />} />
+          <Route path="classes" element={<ClassesPage />} />
+          <Route path="classes/:cid" element={<ClassPage />} />
           <Route path="accounts" element={<AccountsPage />} />
         </Route>
       </Route>

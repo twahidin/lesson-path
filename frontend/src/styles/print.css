@@ -1,0 +1,21 @@
+/* The PIN sheet on paper: black on white whatever the theme, nothing but the sheet. */
+
+@page { size: A4; margin: 15mm; }
+
+@media print {
+  /* Re-point the tokens rather than hardcode colours: every component reads them. Tripled
+   * :root outranks both dark-theme blocks in tokens.css. */
+  :root:root:root {
+    --bg: #fff;
+    --surface: #fff;
+    --border: #000;
+    --text: #000;
+    --heading: #000;
+    --muted: #000;
+  }
+
+  body { background: #fff; color: #000; }
+  .no-print, .console-header { display: none !important; }
+  .console { max-width: none; padding: 0; margin: 0; }
+  .pin-sheet tr { break-inside: avoid; }
+}

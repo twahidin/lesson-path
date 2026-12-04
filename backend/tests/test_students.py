@@ -105,3 +105,28 @@ def test_class_clash_message_names_the_teachers_line(class_id):
     with pytest.raises(RosterError) as e:
         students.add_many(class_id, lines)
     assert e.value.problems == ["Line 4: ben is already in this class"]
+
+
+def test_list_for_locked_follows_the_clock_not_the_stored_value(class_id, clock_at):
+    from datetime import timedelta
+
+    from app import db
+
+    students.add(class_id, "Aisha")
+    code = classes.get_owned(1, class_id)["code"]
+    sid = students.list_for(class_id)[0]["id"]
+    db.set_clock(lambda: clock_at(timedelta(0)))
+    for _ in range(students.MAX_FAILED):
+        students.sign_in(code, sid, "x")
+    assert students.list_for(class_id)[0]["locked_until"] is not None
+    db.set_clock(lambda: clock_at(timedelta(minutes=4, seconds=59)))
+    assert students.list_for(class_id)[0]["locked"] is True
+    db.set_clock(lambda: clock_at(timedelta(minutes=5, seconds=1)))
+    row = students.list_for(class_id)[0]
+    assert row["locked"] is False
+    assert row["locked_until"] is not None  # stale in the database, not locked in fact
+
+
+def test_list_for_unlocked_student_is_not_locked(class_id):
+    students.add(class_id, "Aisha")
+    assert students.list_for(class_id)[0]["locked"] is False

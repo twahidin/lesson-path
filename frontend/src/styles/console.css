@@ -137,3 +137,30 @@
 .table .num { text-align: right; font-variant-numeric: tabular-nums; }
 
 @media print { .no-print { display: none !important; } }
+
+/* Classes */
+.link-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
+.link-list a { color: var(--accent); font-weight: 600; }
+.class-code {
+  font-family: var(--mono);
+  font-size: 1.25rem;
+  letter-spacing: 0.15em;
+  font-weight: 600;
+}
+.pin { font-family: var(--mono); letter-spacing: 0.1em; }
+.status-locked { color: var(--danger); font-weight: 600; }
+.textarea { min-height: 160px; padding: 12px; width: 100%; box-sizing: border-box; resize: vertical; }
+.problems { margin: 8px 0 0; padding-left: 20px; }
+.notice { margin: 12px 0 0; font-weight: 600; }
+
+/* PIN sheet */
+.pin-sheet { max-width: 640px; margin: 0 auto; padding: 24px; }
+.pin-sheet h1 { font-size: 1.5rem; margin: 0 0 8px; }
+.pin-sheet-code {
+  font-family: var(--mono);
+  font-size: 4rem;
+  letter-spacing: 0.2em;
+  font-weight: 700;
+  margin: 8px 0;
+}
+.pin-sheet .table td { font-size: 1.125rem; }

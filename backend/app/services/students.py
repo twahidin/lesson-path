@@ -110,7 +110,15 @@ def list_for(class_id: int) -> list[dict[str, Any]]:
         ).fetchall()
     finally:
         conn.close()
-    return [dict(r) for r in rows]
+    now = datetime.fromisoformat(db.now())
+    out = []
+    for r in rows:
+        d = dict(r)
+        # `locked_until` is only cleared lazily, on the student's next attempt, so it can be
+        # stale: whether the student is locked right now is decided here, against the clock.
+        d["locked"] = d["locked_until"] is not None and datetime.fromisoformat(d["locked_until"]) > now
+        out.append(d)
+    return out
 
 
 def get(student_id: int) -> sqlite3.Row | None:
