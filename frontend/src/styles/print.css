@@ -17,5 +17,15 @@
   body { background: #fff; color: #000; }
   .no-print, .console-header { display: none !important; }
   .console { max-width: none; padding: 0; margin: 0; }
+  /* Compact, so a class of 40 fits on two A4 pages: a row is about 31px (1rem text on a
+   * 1.4 line, 4px above and below, 1px rule), so 40 rows are about 1240px beside a header of
+   * about 180px, against 1009px of printable height per page (267mm). */
+  .pin-sheet { max-width: none; padding: 0; margin: 0; }
+  .pin-sheet h1 { font-size: 1.25rem; margin: 0 0 4px; }
+  .pin-sheet-code { font-size: 2.5rem; margin: 4px 0; }
+  .pin-sheet p { margin: 4px 0; }
+  .pin-sheet .table { margin-top: 4px; }
+  .pin-sheet .table th, .pin-sheet .table td { padding: 4px 8px; font-size: 1rem; line-height: 1.4; }
+  .pin-sheet thead { display: table-header-group; }
   .pin-sheet tr { break-inside: avoid; }
 }

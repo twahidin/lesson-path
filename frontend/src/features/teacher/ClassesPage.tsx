@@ -30,17 +30,20 @@ export default function ClassesPage() {
     setError(null)
     try {
       await api.teacher.classes.create(name.trim())
-      await reload()
-      if (alive.current) setName('')
     } catch (err) {
       if (alive.current) {
         setError(err instanceof ApiError && err.status === 422
           ? 'A class name is 1 to 40 characters.'
           : "Couldn't create the class. Try again.")
+        setBusy(false)
       }
-    } finally {
-      if (alive.current) setBusy(false)
+      return
     }
+    if (!alive.current) return
+    setName('')
+    // The class exists now: a failed refresh must not read as a failed create.
+    try { await reload() } catch { if (alive.current) setError("Saved, but the list couldn't refresh. Reload the page.") }
+    if (alive.current) setBusy(false)
   }
 
   return (

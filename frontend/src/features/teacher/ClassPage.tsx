@@ -10,6 +10,8 @@ type Pending =
   | { kind: 'remove'; student: StudentRow }
   | { kind: 'delete' }
 
+const STALE = "Saved, but the list couldn't refresh. Reload the page."
+
 function problemsOf(e: unknown): string[] | null {
   if (!(e instanceof ApiError) || e.status !== 422) return null
   const d = e.detail
@@ -28,6 +30,7 @@ export default function ClassPage() {
   const [loadError, setLoadError] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [stale, setStale] = useState<string | null>(null)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [rosterText, setRosterText] = useState('')
   const [problems, setProblems] = useState<string[]>([])
@@ -52,19 +55,32 @@ export default function ClassPage() {
     return () => { alive.current = false }
   }, [reload])
 
-  /** Runs one write: clears the messages, reloads, reports a failure in `fail`'s words. */
-  async function act(work: () => Promise<void>, fail: (e: unknown) => string) {
+  /** Refreshes after a write that took effect. A failure here is not the write's failure:
+   *  it gets its own message, so nobody retries something that already happened. */
+  async function refresh() {
+    try {
+      await reload()
+    } catch {
+      if (alive.current) setStale(STALE)
+    }
+  }
+
+  /** Runs one write: clears the messages, reports a failure of the write in `fail`'s words,
+   *  then reloads. Returns whether the write succeeded. */
+  async function act(work: () => Promise<void>, fail: (e: unknown) => string): Promise<boolean> {
     setBusy(true)
     setError(null)
     setNotice(null)
+    setStale(null)
     try {
       await work()
-      await reload()
     } catch (e) {
-      if (alive.current) setError(fail(e))
-    } finally {
-      if (alive.current) setBusy(false)
+      if (alive.current) { setError(fail(e)); setBusy(false) }
+      return false
     }
+    await refresh()
+    if (alive.current) setBusy(false)
+    return true
   }
 
   if (missing) return <p role="alert" className="error">That class doesn't exist.</p>
@@ -76,11 +92,12 @@ export default function ClassPage() {
   async function saveName(e: React.FormEvent) {
     e.preventDefault()
     if (renaming === null) return
-    await act(
-      async () => { await api.teacher.classes.rename(cid, renaming.trim()); if (alive.current) setRenaming(null) },
+    const ok = await act(
+      async () => { await api.teacher.classes.rename(cid, renaming.trim()) },
       (err) => (err instanceof ApiError && err.status === 422
         ? 'A class name is 1 to 40 characters.' : "Couldn't rename the class. Try again."),
     )
+    if (ok && alive.current) setRenaming(null)
   }
 
   async function importRoster() {
@@ -88,32 +105,33 @@ export default function ClassPage() {
     setBusy(true)
     setError(null)
     setNotice(null)
+    setStale(null)
     try {
       await api.teacher.classes.importRoster(cid, rosterText)
-      await reload()
-      if (alive.current) setRosterText('')
     } catch (e) {
       if (!alive.current) return
       const list = problemsOf(e)
       if (list) setProblems(list)
       else setError("Couldn't import the roster. Try again.")
-    } finally {
-      if (alive.current) setBusy(false)
+      setBusy(false)
+      return
     }
+    if (!alive.current) return
+    setRosterText('')
+    await refresh()
+    if (alive.current) setBusy(false)
   }
 
   async function addOne(e: React.FormEvent) {
     e.preventDefault()
-    await act(
-      async () => {
-        await api.teacher.classes.addStudent(cid, newName.trim(), newRef.trim())
-        if (alive.current) { setNewName(''); setNewRef('') }
-      },
+    const ok = await act(
+      async () => { await api.teacher.classes.addStudent(cid, newName.trim(), newRef.trim()) },
       (err) => (err instanceof ApiError && err.status === 409
         ? 'That name is already in this class.'
         : err instanceof ApiError && err.status === 422
           ? 'A name is 1 to 40 characters.' : "Couldn't add the student. Try again."),
     )
+    if (ok && alive.current) { setNewName(''); setNewRef('') }
   }
 
   async function confirm() {
@@ -183,6 +201,7 @@ export default function ClassPage() {
       </p>
 
       {error && <p role="alert" className="error">{error}</p>}
+      {stale && <p role="alert" className="error">{stale}</p>}
       {notice && <p role="status" className="notice">{notice}</p>}
 
       {cls.students.length === 0 ? (

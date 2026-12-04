@@ -215,3 +215,47 @@ describe('ClassPage', () => {
     expect((await screen.findByRole('alert')).textContent).toContain("doesn't exist")
   })
 })
+
+describe('ClassPage when the refresh after a write fails', () => {
+  const STALE = "Saved, but the list couldn't refresh. Reload the page."
+  /** The first GET answers; every later one fails. */
+  function failReloads(state: ClassDetail) {
+    let gets = 0
+    server.use(http.get(`${ORIGIN}/api/teacher/classes/7`, () => {
+      gets += 1
+      return gets === 1 ? HttpResponse.json(state) : HttpResponse.json({ detail: 'boom' }, { status: 500 })
+    }))
+  }
+
+  it('reset PIN: says saved, keeps the new PIN, never says it failed', async () => {
+    failReloads({ id: 7, name: '3A', code: 'K7M2PQ', students: [student(1, 'Aisha Tan')] })
+    server.use(http.post(`${ORIGIN}/api/teacher/classes/7/students/1/pin`, () => HttpResponse.json({ pin: '9042' })))
+    mount()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Reset PIN for Aisha Tan' }))
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Reset PIN' }))
+    expect(await screen.findByText(STALE)).toBeTruthy()
+    expect(screen.getByText('New PIN for Aisha Tan: 9042')).toBeTruthy()
+    expect(screen.queryByText(/Couldn't reset/)).toBeNull()
+  })
+
+  it('import: says saved and not that the import failed', async () => {
+    failReloads({ id: 7, name: '3A', code: 'K7M2PQ', students: [] })
+    server.use(http.post(`${ORIGIN}/api/teacher/classes/7/roster`, () => HttpResponse.json([student(1, 'Ben')], { status: 201 })))
+    mount()
+    await pasteRoster(userEvent.setup(), 'Ben')
+    expect(await screen.findByText(STALE)).toBeTruthy()
+    expect(screen.queryByText(/Couldn't import/)).toBeNull()
+  })
+
+  it('still reports a write that fails as failed', async () => {
+    serve([student(1, 'Aisha Tan')])
+    server.use(http.post(`${ORIGIN}/api/teacher/classes/7/students/1/pin`, () => HttpResponse.json({ detail: 'x' }, { status: 500 })))
+    mount()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Reset PIN for Aisha Tan' }))
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Reset PIN' }))
+    expect(await screen.findByText("Couldn't reset the PIN. Try again.")).toBeTruthy()
+    expect(screen.queryByText(/Saved, but/)).toBeNull()
+  })
+})
