@@ -82,7 +82,14 @@ const t = <T>(method: string, path: string, body?: unknown, init?: RequestInit) 
 export const api = {
   /** Public sign-in routes (`/api/signin*`, Task 4): no bearer is sent, and they may carry a
    *  student id, which the student routes below never do. */
-  signin: {},
+  signin: {
+    lookup: (code: string) =>
+      publicRequest<{ class_name: string; students: { id: number; name: string }[] }>(
+        'POST', '/api/signin/class', { code }),
+    signIn: (code: string, studentId: number, pin: string) =>
+      publicRequest<{ token: string; student: { id: number; name: string }; class_name: string }>(
+        'POST', '/api/signin', { code, student_id: studentId, pin }),
+  },
 
   /** No function here takes a class, run or student id: the backend reads all three from the
    *  bearer token. api.test.ts calls every function in this object with stub arguments and fails

@@ -2,10 +2,13 @@
 
 import secrets
 import sqlite3
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import Any
 
 from app import db
 from app.core import names
+from app.services import classes, sessions
 from app.core.errors import Blocked
 from app.services.roster import RosterError, RosterLine
 
@@ -116,3 +119,77 @@ def get(student_id: int) -> sqlite3.Row | None:
         return conn.execute("SELECT * FROM students WHERE id = ?", (student_id,)).fetchone()
     finally:
         conn.close()
+
+
+@dataclass(frozen=True)
+class SignedIn:
+    token: str
+    student_id: int
+    name: str
+    class_name: str
+
+
+@dataclass(frozen=True)
+class BadPin:
+    tries_left: int
+
+
+@dataclass(frozen=True)
+class Locked:
+    until: str
+
+
+@dataclass(frozen=True)
+class NotFound:
+    """`what` is "class" (no class has that code) or "student" (not in that class)."""
+
+    what: str
+
+
+def _fmt(dt: datetime) -> str:
+    return dt.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def sign_in(code: str, student_id: int, pin: str) -> SignedIn | BadPin | Locked | NotFound:
+    """Check a PIN. The lock is checked first (even the right PIN is refused while locked, and a
+    wrong one adds nothing); once it has passed the count starts again from zero. A PIN that is
+    not exactly four digits is a wrong PIN. The session is issued after the transaction closes:
+    `sessions.issue` writes in a transaction of its own."""
+    cls = classes.by_code(code)
+    if cls is None:
+        return NotFound("class")
+    with db.transaction() as conn:
+        row = conn.execute(
+            "SELECT id, name, pin, failed_pins, locked_until FROM students"
+            " WHERE id = ? AND class_id = ?",
+            (student_id, cls["id"]),
+        ).fetchone()
+        if row is None:
+            return NotFound("student")
+        now = datetime.fromisoformat(db.now())
+        failed = row["failed_pins"]
+        if row["locked_until"] is not None:
+            if datetime.fromisoformat(row["locked_until"]) > now:
+                return Locked(row["locked_until"])
+            failed = 0  # the lock has run out: a fresh set of tries
+            conn.execute(
+                "UPDATE students SET failed_pins = 0, locked_until = NULL WHERE id = ?",
+                (student_id,),
+            )
+        well_formed = len(pin) == PIN_LENGTH and pin.isascii() and pin.isdigit()
+        if well_formed and secrets.compare_digest(pin, row["pin"]):
+            conn.execute("UPDATE students SET failed_pins = 0 WHERE id = ?", (student_id,))
+            outcome: SignedIn | BadPin | Locked = SignedIn("", row["id"], row["name"], cls["name"])
+        else:
+            failed += 1
+            if failed >= MAX_FAILED:
+                until = _fmt(now + timedelta(minutes=LOCK_MINUTES))
+                conn.execute(
+                    "UPDATE students SET failed_pins = ?, locked_until = ? WHERE id = ?",
+                    (failed, until, student_id),
+                )
+                return Locked(until)
+            conn.execute("UPDATE students SET failed_pins = ? WHERE id = ?", (failed, student_id))
+            return BadPin(MAX_FAILED - failed)
+    token = sessions.issue("student", student_id)
+    return SignedIn(token, outcome.student_id, outcome.name, outcome.class_name)

@@ -72,6 +72,20 @@ describe('api.teacher', () => {
   })
 })
 
+describe('api.signin', () => {
+  it('posts the code and ids in the body and sends no Authorization, whatever tokens exist', async () => {
+    const seen = recordAll()
+    setStudentToken('S')
+    setTeacherToken('T')
+    await api.signin.lookup('ABC D23')
+    await api.signin.signIn('ABC D23', 7, '1234')
+    expect(seen.map((s) => [s.method, s.path, s.json, s.authorization])).toEqual([
+      ['POST', '/api/signin/class', { code: 'ABC D23' }, null],
+      ['POST', '/api/signin', { code: 'ABC D23', student_id: 7, pin: '1234' }, null],
+    ])
+  })
+})
+
 describe('bearer scopes', () => {
   it('attaches the right bearer per scope and never both', async () => {
     const seen = recordAll()

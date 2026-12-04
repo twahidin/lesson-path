@@ -12,6 +12,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app import db
 from app.api import cors
+from app.api import signin
 from app.api.teacher import accounts as teacher_accounts
 from app.api.teacher import auth as teacher_auth
 from app.api.teacher import classes as teacher_classes
@@ -114,6 +115,7 @@ app.add_middleware(GZipMiddleware, minimum_size=1024)
 cors.install(app)
 app.add_middleware(ProcessTimeMiddleware)   # added last, so outermost: it times preflights too
 
+app.include_router(signin.router)
 app.include_router(teacher_auth.router)
 app.include_router(teacher_accounts.router)
 app.include_router(teacher_classes.router)

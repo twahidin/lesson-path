@@ -1,9 +1,11 @@
 """Shared request dependencies: who is calling, resolved from the bearer token alone."""
 
+from dataclasses import dataclass
+
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from app.services import sessions, teachers
+from app.services import sessions, students, teachers
 
 _bearer = HTTPBearer(auto_error=False)
 
@@ -33,3 +35,23 @@ def get_admin(tid: int = Depends(get_teacher)) -> int:
     if not teacher["is_admin"]:
         raise HTTPException(status_code=403, detail="only the admin can do that")
     return tid
+
+
+@dataclass(frozen=True)
+class Student:
+    id: int
+    class_id: int
+    name: str
+
+
+def get_student(
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
+) -> Student:
+    """The student behind the bearer token, or 401 (also when the student has been deleted)."""
+    if credentials is None:
+        raise _unauthorized()
+    sid = sessions.resolve(credentials.credentials, "student")
+    row = students.get(sid) if sid is not None else None
+    if row is None:
+        raise _unauthorized()
+    return Student(id=row["id"], class_id=row["class_id"], name=row["name"])
