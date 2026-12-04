@@ -2,7 +2,7 @@
 
 import csv
 import io
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from app.core import names
 
@@ -11,6 +11,7 @@ from app.core import names
 class RosterLine:
     name: str
     student_ref: str = ""
+    line: int = field(default=0, compare=False)  # line in the teacher's text; 0 when unknown
 
 
 class RosterError(Exception):
@@ -23,9 +24,12 @@ class RosterError(Exception):
 
 def parse(text: str) -> list[RosterLine]:
     """One student per line: the first cell is the name, the second (if any) a student ref.
-    Blank lines are skipped, and so is a first line whose first cell is exactly `Name` (any
+    A tab anywhere in the text means tab-separated, else commas. Blank lines are skipped, and so is a first line whose first cell is exactly `Name` (any
     case). Raises RosterError listing every problem by line number."""
-    rows = csv.reader(io.StringIO(text.lstrip("﻿"), newline=""))
+    text = text.lstrip("\ufeff")
+    # A paste straight from Excel is tab-separated; a saved file is comma-separated.
+    delimiter = "\t" if "\t" in text else ","
+    rows = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter)
     lines: list[RosterLine] = []
     problems: list[str] = []
     seen: dict[str, tuple[int, str]] = {}
@@ -52,7 +56,7 @@ def parse(text: str) -> list[RosterLine]:
             problems.append(f"Line {lineno}: {seen[k][1]} is already on line {seen[k][0]}")
             continue
         seen[k] = (lineno, name)
-        lines.append(RosterLine(name, cells[1] if len(cells) > 1 else ""))
+        lines.append(RosterLine(name, cells[1] if len(cells) > 1 else "", lineno))
     if not problems and not lines:
         problems.append("No names found")
     if problems:

@@ -3,7 +3,7 @@ import re
 import pytest
 
 from app.core.errors import Blocked
-from app.services import classes, students, teachers
+from app.services import classes, roster, students, teachers
 from app.services.roster import RosterError, RosterLine
 
 
@@ -97,3 +97,11 @@ def test_deleting_a_class_removes_its_students(class_id):
     tid = classes.get_owned(1, class_id)["teacher_id"]
     classes.delete(tid, class_id)
     assert students.get(sid) is None
+
+
+def test_class_clash_message_names_the_teachers_line(class_id):
+    students.add(class_id, "Ben")
+    lines = roster.parse("Name\n\nAisha\nben\n")
+    with pytest.raises(RosterError) as e:
+        students.add_many(class_id, lines)
+    assert e.value.problems == ["Line 4: ben is already in this class"]

@@ -45,3 +45,16 @@ def test_nothing_to_add_is_a_problem():
     with pytest.raises(RosterError) as e:
         roster.parse("Name\n\n  \n")
     assert e.value.problems == ["No names found"]
+
+
+def test_tab_separated_excel_paste_with_header():
+    text = "Name\tStudent ID\nAisha Tan\tS123\nBen Lim\t\n"
+    assert roster.parse(text) == [RosterLine("Aisha Tan", "S123"), RosterLine("Ben Lim", "")]
+
+
+def test_one_column_paste_without_tabs_still_works():
+    assert roster.parse("Aisha Tan\nBen Lim\n") == [RosterLine("Aisha Tan"), RosterLine("Ben Lim")]
+
+
+def test_lines_carry_their_source_line_number():
+    assert [l.line for l in roster.parse("Name\n\nAisha\nBen\n")] == [3, 4]

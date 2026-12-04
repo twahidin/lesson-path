@@ -45,7 +45,7 @@ def add_many(class_id: int, lines: list[RosterLine]) -> list[int]:
     with db.transaction() as conn:
         taken = _taken(conn, class_id)
         problems = [
-            f"Line {i}: {line.name} is already in this class"
+            f"Line {line.line or i}: {line.name} is already in this class"
             for i, line in enumerate(lines, start=1)
             if names.key(names.clean(line.name)) in taken
         ]
