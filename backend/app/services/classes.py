@@ -5,6 +5,7 @@ from typing import Any
 
 from app import db
 from app.core import codes, names
+from app.services import sessions
 
 MAX_CLASS_NAME = 60
 
@@ -73,11 +74,21 @@ def rename(teacher_id: int, class_id: int, name: str) -> None:
 
 def delete(teacher_id: int, class_id: int) -> None:
     with db.transaction() as conn:
+        # the delete cascades to the students: revoke their tokens in the same transaction
+        ids = [
+            r[0]
+            for r in conn.execute(
+                "SELECT s.id FROM students s JOIN classes c ON c.id = s.class_id"
+                " WHERE c.id = ? AND c.teacher_id = ?",
+                (class_id, teacher_id),
+            )
+        ]
         cur = conn.execute(
             "DELETE FROM classes WHERE id = ? AND teacher_id = ?", (class_id, teacher_id)
         )
         if cur.rowcount == 0:
             raise LookupError("class not found")
+        sessions.revoke_subjects(conn, "student", ids)
 
 
 def by_code(code: str) -> sqlite3.Row | None:

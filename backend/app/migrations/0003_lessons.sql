@@ -31,9 +31,11 @@ CREATE TABLE lessons (
 );
 CREATE INDEX lessons_teacher ON lessons(teacher_id);
 
--- One PowerPoint per lesson. `status` is what the teacher's page reads while a conversion runs.
+-- One PowerPoint per lesson. `decks.id` is AUTOINCREMENT so a conversion still running for a
+-- deleted lesson can never write into a later deck that took its id.
+--  `status` is what the teacher's page reads while a conversion runs.
 CREATE TABLE decks (
-    id          INTEGER PRIMARY KEY,
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
     lesson_id   INTEGER NOT NULL UNIQUE REFERENCES lessons(id) ON DELETE CASCADE,
     source_sha  TEXT NOT NULL REFERENCES files(sha),
     status      TEXT NOT NULL CHECK (status IN ('converting', 'ready', 'failed')),

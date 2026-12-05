@@ -77,6 +77,7 @@ def _in_class(conn: sqlite3.Connection, class_id: int, student_id: int) -> None:
 def remove(class_id: int, student_id: int) -> None:
     with db.transaction() as conn:
         _in_class(conn, class_id, student_id)
+        sessions.revoke_subjects(conn, "student", [student_id])
         conn.execute("DELETE FROM students WHERE id = ?", (student_id,))
 
 

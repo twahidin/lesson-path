@@ -1,7 +1,8 @@
 -- Schema v4: runs. A run is one class doing one lesson. `current_step` is a 0-based step
 -- position and `current_slide` a 0-based index into the lesson's deck. `stretch_first` /
--- `stretch_last` are step positions while a stretch is open (kept when it closes, so a reopened
--- run can find students again). `rev` is bumped by every write; polls are cached by it.
+-- `stretch_last` are step positions while a stretch is open and are cleared (NULL) when it
+-- closes; students' positions (below) are what is kept across stretches. `rev` is bumped by
+-- every write; polls are cached by it.
 CREATE TABLE runs (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     lesson_id     INTEGER NOT NULL REFERENCES lessons(id) ON DELETE CASCADE,

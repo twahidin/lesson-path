@@ -1,5 +1,6 @@
--- Schema v2: classes and their rosters. `name_key` is the student's name lower-cased, which
--- makes names unique per class regardless of case. PINs are plain text on purpose (see the
+-- Schema v2: classes and their rosters. `name_key` is the student's name case-folded (`names.key`),
+-- which makes names unique per class regardless of case. `students.id` is AUTOINCREMENT so a
+-- deleted student's id is never handed to the next one: a token still held for it opens nothing. PINs are plain text on purpose (see the
 -- global constraints).
 
 CREATE TABLE classes (
@@ -12,7 +13,7 @@ CREATE TABLE classes (
 CREATE INDEX classes_teacher ON classes(teacher_id);
 
 CREATE TABLE students (
-    id           INTEGER PRIMARY KEY,
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
     class_id     INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
     name         TEXT NOT NULL,
     name_key     TEXT NOT NULL,

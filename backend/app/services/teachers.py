@@ -6,6 +6,7 @@ import sqlite3
 
 from app import db
 from app.core import security
+from app.services import sessions
 
 MAX_PASSWORD_BYTES = 72  # bcrypt's limit; bcrypt 5 raises ValueError beyond it
 
@@ -120,6 +121,19 @@ def delete(teacher_id: int) -> None:
             raise IsAdmin("the admin account cannot be deleted")
         conn.execute(
             "DELETE FROM sessions WHERE scope = 'teacher' AND subject_id = ?", (teacher_id,)
+        )
+        # the delete cascades through their classes to the students: revoke those tokens too
+        sessions.revoke_subjects(
+            conn,
+            "student",
+            [
+                r[0]
+                for r in conn.execute(
+                    "SELECT s.id FROM students s JOIN classes c ON c.id = s.class_id"
+                    " WHERE c.teacher_id = ?",
+                    (teacher_id,),
+                )
+            ],
         )
         conn.execute("DELETE FROM teachers WHERE id = ?", (teacher_id,))
 
