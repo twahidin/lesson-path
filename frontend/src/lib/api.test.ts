@@ -22,8 +22,8 @@ describe('api.student', () => {
     setStudentToken('s')
     // Every function is called with stub arguments, a number and an object among them, so a
     // function that spreads or interpolates its arguments puts the id where this can see it.
-    // Empty until the student tasks add calls: the loop then has nothing to check, and the
-    // assertions below still run against whatever those tasks add.
+    // A loop over an empty object checks nothing and passes.
+    expect(Object.keys(api.student).length).toBeGreaterThan(0)
     for (const [name, fn] of Object.entries(api.student)) {
       const before = seen.length
       try {
@@ -48,6 +48,21 @@ describe('api.student', () => {
     await request('student', 'GET', '/api/student/x?run_id=2')
     expect(keysOf(seen[0].json)).toContainEqual(expect.stringMatching(ID_KEYS))
     expect(seen[1].url).toMatch(ID_KEYS)
+  })
+})
+
+describe('api.student calls', () => {
+  it('state sends the two revs; move and opened send the position and step id in the body', async () => {
+    const seen = recordAll()
+    setStudentToken('s')
+    await api.student.state({ run_rev: 3, me_rev: -1 })
+    await api.student.move(2)
+    await api.student.opened(9)
+    expect(seen.map((s) => [s.method, s.url, s.json, s.authorization])).toEqual([
+      ['GET', '/api/student/state?run_rev=3&me_rev=-1', null, 'Bearer s'],
+      ['POST', '/api/student/move', { position: 2 }, 'Bearer s'],
+      ['POST', '/api/student/opened', { step_id: 9 }, 'Bearer s'],
+    ])
   })
 })
 

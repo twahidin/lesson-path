@@ -1,7 +1,7 @@
 import { getToken, onUnauthorized, type Scope } from './auth'
 import type {
-  ClassDetail, ClassSummary, LessonDetail, LessonSummary, Step, StepInput, StudentRow,
-  TeacherAccount, TeacherMe,
+  ClassDetail, ClassSummary, LessonDetail, LessonSummary, MemberSnapshot, Step, StepInput,
+  StudentRow, StudentState, TeacherAccount, TeacherMe,
 } from './types'
 
 export const BASE = (import.meta.env.VITE_API_BASE ?? 'http://localhost:8000').replace(/\/+$/, '')
@@ -97,7 +97,19 @@ export const api = {
   /** No function here takes a class, run or student id: the backend reads all three from the
    *  bearer token. api.test.ts calls every function in this object with stub arguments and fails
    *  if any path, query or body carries `class_id`, `run_id` or `student_id`. */
-  student: {},
+  student: {
+    /** Always 200. `run` and `me` come back only when their rev differs from the one sent. */
+    state: (revs: { run_rev: number; me_rev: number }, init?: RequestInit) =>
+      request<StudentState>(
+        'student', 'GET', `/api/student/state?run_rev=${revs.run_rev}&me_rev=${revs.me_rev}`,
+        undefined, init),
+    /** 409 while the teacher leads or no lesson is live; 422 outside the open stretch. */
+    move: (position: number) =>
+      request<{ me: MemberSnapshot }>('student', 'POST', '/api/student/move', { position }),
+    /** 204. 409 when no lesson is live; 404 for a step that is not in the lesson. */
+    opened: (stepId: number) =>
+      request<void>('student', 'POST', '/api/student/opened', { step_id: stepId }),
+  },
 
   /** The teacher's console: ids go in the URL path, never a body or query string. */
   teacher: {

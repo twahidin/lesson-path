@@ -111,3 +111,21 @@ export interface RunSnapshot {
   steps: Step[]
   slides: { image: string; thumb: string }[]
 }
+
+/** What the student's own row in the run holds (`GET /api/student/state`, `POST /move`).
+ *  `position` is a 0-based step position, or null before the student has moved in a stretch;
+ *  `last + 1` of the open stretch means done. */
+export interface MemberSnapshot {
+  rev: number
+  position: number | null
+  opened: number[]
+}
+
+/** `GET /api/student/state`: `run` and `me` ride along only when their rev moved. */
+export interface StudentState {
+  server_time: string
+  class_name: string
+  run_id: number | null
+  run?: RunSnapshot
+  me?: MemberSnapshot
+}

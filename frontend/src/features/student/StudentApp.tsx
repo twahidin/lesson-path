@@ -1,0 +1,134 @@
+import { useEffect, useRef, useState } from 'react'
+import { api, ApiError } from '../../lib/api'
+import { getStudentMe } from '../../lib/auth'
+import { PRODUCT_NAME } from '../../lib/product'
+import { useStudentPoll } from '../../lib/studentPoll'
+import type { MemberSnapshot, RunSnapshot, StudentState } from '../../lib/types'
+import { isStepType, MODULES } from '../../modules/registry'
+import { accessOf, viewPosition } from './access'
+import DoneScreen from './DoneScreen'
+import StepBar from './StepBar'
+import TimerTile from './TimerTile'
+import WaitingScreen from './WaitingScreen'
+
+export default function StudentApp() {
+  const { run, me, runId, ended, offline, className, serverOffsetMs, apply } = useStudentPoll()
+  const who = getStudentMe()
+
+  let body
+  if (run && me) body = <Lesson key={run.id} run={run} me={me} apply={apply} />
+  else if (runId !== null) body = <WaitingScreen message="Loading your lesson" />
+  else if (ended) body = <WaitingScreen message="The lesson has ended" />
+  else body = <WaitingScreen message="Waiting for your teacher to start the lesson" />
+
+  return (
+    <main className="learn">
+      <header className="learn-head">
+        <span className="learn-brand">{PRODUCT_NAME}</span>
+        <span className="muted">{[className || who?.className, who?.name].filter(Boolean).join(' · ')}</span>
+        {run?.timer && <TimerTile timer={run.timer} serverOffsetMs={serverOffsetMs} />}
+      </header>
+      {offline && <p className="learn-offline" role="status">Connection lost. Trying again.</p>}
+      {body}
+    </main>
+  )
+}
+
+function Lesson({ run, me, apply }: {
+  run: RunSnapshot
+  me: MemberSnapshot
+  apply(partial: Partial<StudentState>): void
+}) {
+  // A finished step the student chose to look at again, instead of where they are.
+  const [lookBack, setLookBack] = useState<number | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const sent = useRef(new Set<number>())
+
+  const stretch = run.stretch
+  const position = viewPosition(run, me.position)
+  const looking = lookBack !== null && accessOf(run, lookBack) !== 'locked' ? lookBack : null
+  const atDone = stretch !== null && position === stretch.last + 1 && looking === null
+  const shown = atDone ? null : (looking ?? position)
+  const step = shown === null ? undefined : run.steps[shown]
+
+  // Mark a step opened the first time it is on screen. A 409 (the lesson just ended) is
+  // nothing to act on; a failure that never reached the server may be retried.
+  const stepId = step?.id
+  const alreadyOpen = stepId !== undefined && me.opened.includes(stepId)
+  useEffect(() => {
+    if (stepId === undefined || alreadyOpen || sent.current.has(stepId)) return
+    sent.current.add(stepId)
+    api.student.opened(stepId).catch((e: unknown) => {
+      if (!(e instanceof ApiError)) sent.current.delete(stepId)
+    })
+  }, [stepId, alreadyOpen])
+
+  async function go(to: number) {
+    setBusy(true)
+    setError(null)
+    try {
+      const res = await api.student.move(to)
+      apply({ me: res.me })
+      setLookBack(null)
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'Could not reach your teacher. Try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const stretchSteps = stretch
+    ? run.steps.flatMap((s, i) => (i >= stretch.first && i <= stretch.last ? [{ step: s, position: i }] : []))
+    : []
+
+  let main
+  if (atDone) {
+    main = (
+      <DoneScreen steps={stretchSteps} busy={busy} onReview={setLookBack}
+        onBack={() => void go(stretch!.last)} />
+    )
+  } else if (!step) {
+    main = <p className="muted">This step is not available.</p>
+  } else {
+    // Looking back is read-only, even at a step that is still open (the Done screen's review).
+    const access = looking !== null ? 'review' : accessOf(run, shown!)
+    const View = isStepType(step.type) ? MODULES[step.type].StudentView : null
+    main = (
+      <section className="learn-step">
+        <h2>{step.title}</h2>
+        {View
+          ? <View key={step.id} step={step} run={run} following={stretch === null && looking === null}
+              access={access} />
+          : <p className="muted">This kind of step is not supported on this device.</p>}
+        <div className="learn-controls">
+          {looking !== null ? (
+            <button type="button" className="btn btn-primary" onClick={() => setLookBack(null)}>
+              Back to the lesson
+            </button>
+          ) : stretch && (
+            <>
+              <button type="button" className="btn" disabled={busy || position <= stretch.first}
+                onClick={() => void go(position - 1)}>
+                Back
+              </button>
+              <button type="button" className="btn btn-primary" disabled={busy}
+                onClick={() => void go(position + 1)}>
+                Next
+              </button>
+            </>
+          )}
+        </div>
+      </section>
+    )
+  }
+
+  return (
+    <>
+      <StepBar run={run} shown={shown} disabled={busy} onReview={setLookBack}
+        onOpen={(i) => { if (i === position) setLookBack(null); else void go(i) }} />
+      {error && <p className="error" role="alert">{error}</p>}
+      {main}
+    </>
+  )
+}

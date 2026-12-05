@@ -40,3 +40,67 @@
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
+
+/* The student's lesson screen. Sized for an iPad in landscape (1180 x 820). */
+.learn { max-width: 1180px; margin: 0 auto; padding: 16px 24px 32px; }
+.learn-head { display: flex; align-items: center; gap: 16px; margin-bottom: 12px; }
+.learn-brand { font-family: var(--display); font-weight: 600; color: var(--heading); }
+.learn-head .timer-tile { margin-left: auto; }
+.learn-offline {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-weight: 600;
+}
+.learn-center { text-align: center; padding: 96px 0; }
+.learn-message { font-size: 2rem; margin: 0 0 16px; }
+.learn-review { list-style: none; margin: 16px 0 24px; padding: 0; display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; }
+.learn-step h2 { font-size: 1.5rem; margin: 16px 0 12px; }
+.learn-controls { display: flex; gap: 12px; justify-content: flex-end; margin-top: 16px; }
+
+.stepbar { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.stepbar-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 14px;
+  font: inherit;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+}
+button.stepbar-step { cursor: pointer; }
+button.stepbar-step:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.stepbar-n { font-family: var(--display); font-weight: 600; }
+.stepbar-review { color: var(--muted); }
+.stepbar-locked { color: var(--muted); background: var(--bg); border-style: dashed; cursor: not-allowed; }
+.stepbar-shown { border-color: var(--accent); background: var(--accent-soft); color: var(--heading); }
+
+.slide-view { display: flex; flex-direction: column; gap: 12px; }
+.slide-img {
+  width: 100%;
+  max-height: 62vh;
+  object-fit: contain;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.slide-pager { display: flex; align-items: center; justify-content: center; gap: 16px; }
+
+.timer-tile {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 6px 14px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+.timer-label { color: var(--muted); font-size: 0.875rem; }
+.timer-time { font-family: var(--mono); font-weight: 600; font-size: 1.125rem; color: var(--heading); }
+.timer-up { background: var(--warn-soft); border-color: var(--warn); }
+.timer-up .timer-time { color: var(--warn); }
