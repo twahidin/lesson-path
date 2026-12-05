@@ -17,6 +17,8 @@ class SlidesModule:
     def validate(self, settings: dict[str, Any], ctx: LessonContext) -> dict[str, Any]:
         if ctx.slide_count is None:
             raise ValueError("Upload the slides first")
+        if not isinstance(settings, dict):
+            raise ValueError("This step needs its slide range")
         first, last = settings.get("first"), settings.get("last")
         if not _is_int(first) or not _is_int(last):
             raise ValueError("Choose the first and last slide")

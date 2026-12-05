@@ -119,3 +119,48 @@ def test_begin_refuses_another_teachers_lesson(tmp_path, lesson):
     with pytest.raises(LookupError):
         decks.begin(other, lesson[1], _pptx(tmp_path, 1))
     assert decks.view(lesson[1]) is None
+
+
+def _set_converting():
+    with db.transaction() as conn:
+        conn.execute("UPDATE decks SET status = 'converting'")
+
+
+def test_orphaned_converting_deck_fails_and_accepts_a_new_upload(tmp_path, lesson):
+    tid, lid = lesson
+    decks.begin(tid, lid, _pptx(tmp_path, 3))
+    _set_converting()  # a restart killed the job; the deck row still says converting
+    assert decks.fail_orphans() == 1
+    v = decks.view(lid)
+    assert v["status"] == "failed" and v["slides"] == [] and v["slide_count"] == 0
+    assert v["error"] == "The server restarted during the conversion. Upload the deck again."
+    decks.begin(tid, lid, _pptx(tmp_path, 2, "e.pptx"))
+    assert decks.view(lid)["status"] == "ready"
+
+
+def test_fail_orphans_leaves_a_deck_with_a_running_job(tmp_path, lesson):
+    tid, lid = lesson
+    decks.begin(tid, lid, _pptx(tmp_path, 3))
+    _set_converting()
+    with db.transaction() as conn:
+        deck_id = conn.execute("SELECT id FROM decks").fetchone()["id"]
+        conn.execute(
+            "INSERT INTO jobs (kind, subject_id, status, created_at) VALUES ('deck', ?, 'running', ?)",
+            (deck_id, db.now()),
+        )
+    assert decks.fail_orphans() == 0
+    assert decks.view(lid)["status"] == "converting"
+
+
+def test_non_busy_error_from_jobs_start_restores_the_deck(tmp_path, lesson, monkeypatch):
+    tid, lid = lesson
+    decks.begin(tid, lid, _pptx(tmp_path, 3))
+    before = decks.view(lid)
+
+    def boom(*a, **k):
+        raise OSError("pool is gone")
+
+    monkeypatch.setattr(jobs, "start", boom)
+    with pytest.raises(OSError):
+        decks.begin(tid, lid, _pptx(tmp_path, 2, "e.pptx"))
+    assert decks.view(lid) == before

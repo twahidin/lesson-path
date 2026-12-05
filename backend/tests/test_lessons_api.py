@@ -123,3 +123,10 @@ def test_other_teachers_lesson_is_404(teacher_client, helper_client, lid, tmp_pa
 
 def test_requires_login(client):
     assert client.get("/api/teacher/lessons").status_code == 401
+
+
+def test_malformed_step_over_http_is_422(teacher_client, lid, tmp_path):
+    _upload(teacher_client, lid, tmp_path)
+    r = teacher_client.put(f"/api/teacher/lessons/{lid}/steps",
+                           json={"steps": [{"type": "slides", "title": "", "settings": "x"}]})
+    assert r.status_code == 422 and r.json()["detail"]["step"] == 0

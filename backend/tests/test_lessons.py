@@ -141,3 +141,36 @@ def test_other_teachers_lesson_is_a_lookup_error(tl):
         lessons.delete(other, lid)
     with pytest.raises(LookupError):
         lessons.replace_steps(other, lid, [])
+
+
+@pytest.mark.parametrize("item, message", [
+    ({"type": "slides", "title": "", "settings": "x"}, "needs its slide range"),
+    ({"type": "slides", "title": "", "settings": [1]}, "needs its slide range"),
+    ({"type": "slides", "title": "", "settings": None}, "needs its slide range"),
+    ({"id": [1], "type": "slides", "title": "", "settings": {"first": 1, "last": 2}}, "isn't part of this lesson"),
+    ({"id": True, "type": "slides", "title": "", "settings": {"first": 1, "last": 2}}, "isn't part of this lesson"),
+    ({"id": "1", "type": "slides", "title": "", "settings": {"first": 1, "last": 2}}, "isn't part of this lesson"),
+    ({"type": ["slides"], "title": "", "settings": {}}, "Unknown step type"),
+    ({"type": None, "title": "", "settings": {}}, "Unknown step type"),
+    ({"type": "slides", "title": 5, "settings": {"first": 1, "last": 2}}, "title"),
+    ({"type": "slides", "title": ["a"], "settings": {"first": 1, "last": 2}}, "title"),
+    ({"type": "slides", "title": "", "settings": {"first": 2.5, "last": 4}}, "first and last"),
+    ({"type": "slides", "title": "", "settings": {"first": "1", "last": 4}}, "first and last"),
+])
+def test_malformed_step_items_are_422_not_500(tl, item, message):
+    tid, lid, _ = tl
+    with pytest.raises(lessons.StepInvalid) as e:
+        lessons.replace_steps(tid, lid, [_slides(1, 2), item])
+    assert e.value.index == 1 and message in e.value.message
+    assert lessons.steps(lid) == []
+
+
+def test_missing_or_null_title_is_empty_and_a_non_dict_item_is_rejected(tl):
+    tid, lid, _ = tl
+    out = lessons.replace_steps(tid, lid, [
+        {"type": "slides", "settings": {"first": 1, "last": 2}},
+        {"type": "slides", "title": None, "settings": {"first": 1, "last": 2}},
+    ])
+    assert [s["title"] for s in out] == ["", ""]
+    with pytest.raises(lessons.StepInvalid):
+        lessons.replace_steps(tid, lid, ["nope"])

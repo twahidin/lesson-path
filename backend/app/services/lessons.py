@@ -143,16 +143,24 @@ def replace_steps(
         seen: set[int] = set()
         for i, item in enumerate(items):
             try:
+                if not isinstance(item, dict):
+                    raise ValueError("That step isn't in the right shape")
                 sid = item.get("id")
                 if sid is not None:
-                    if sid not in existing:
-                        raise ValueError("That step doesn't belong to this lesson")
+                    if isinstance(sid, bool) or not isinstance(sid, int) or sid not in existing:
+                        raise ValueError("That step isn't part of this lesson")
                     if sid in seen:
                         raise ValueError("That step appears twice")
                     seen.add(sid)
-                module = modules.get(str(item.get("type", "")))
-                title = _title(str(item.get("title", "")), allow_empty=True)
-                settings = module.validate(item.get("settings") or {}, ctx)
+                kind = item.get("type")
+                module = modules.get(kind if isinstance(kind, str) else "")
+                raw_title = item.get("title")
+                if raw_title is None:
+                    raw_title = ""
+                if not isinstance(raw_title, str):
+                    raise ValueError("A step's title must be text")
+                title = _title(raw_title, allow_empty=True)
+                settings = module.validate(item.get("settings", {}), ctx)
             except ValueError as e:
                 raise StepInvalid(i, str(e)) from None
             clean.append((sid, module.type, title, json.dumps(settings)))

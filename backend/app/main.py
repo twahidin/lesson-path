@@ -20,7 +20,7 @@ from app.api.teacher import classes as teacher_classes
 from app.api.teacher import lessons as teacher_lessons
 from app.config import settings
 from app.core.errors import Blocked
-from app.services import convert, jobs, teachers
+from app.services import convert, decks, jobs, teachers
 
 
 def _log_app_info_to_stderr() -> None:
@@ -98,6 +98,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         conn.close()
     _seed_admin()
     jobs.fail_orphans()  # a restart killed every pool thread
+    decks.fail_orphans()  # ...and left their decks saying `converting`
     yield
 
 

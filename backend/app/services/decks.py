@@ -16,6 +16,7 @@ log = logging.getLogger(__name__)
 PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 STILL_CONVERTING = "The slides are still converting. Try again in a moment."
 UNEXPECTED = "The conversion failed unexpectedly"
+RESTARTED = "The server restarted during the conversion. Upload the deck again."
 
 
 def begin(teacher_id: int, lesson_id: int, source: Path) -> int:
@@ -46,15 +47,20 @@ def begin(teacher_id: int, lesson_id: int, source: Path) -> int:
             )
     try:
         return jobs.start("deck", deck_id, lambda _job_id: _convert(deck_id, sha))
-    except jobs.Busy:
-        # a job is still finishing although the deck was settled: put the row back as it was
+    except BaseException as e:
+        # the job never started (or a job is still finishing although the deck was settled):
+        # put the row back as it was, so the deck is not left `converting` with no job
         if prev is not None:
             with db.transaction() as conn:
                 conn.execute(
                     "UPDATE decks SET source_sha = ?, status = ?, error = ? WHERE id = ?",
                     (prev["source_sha"], prev["status"], prev["error"], deck_id),
                 )
-        raise Blocked(STILL_CONVERTING) from None
+        else:
+            _fail(deck_id, UNEXPECTED)
+        if isinstance(e, jobs.Busy):
+            raise Blocked(STILL_CONVERTING) from None
+        raise
 
 
 def _fail(deck_id: int, message: str) -> None:
@@ -64,6 +70,28 @@ def _fail(deck_id: int, message: str) -> None:
             "UPDATE decks SET status = 'failed', error = ?, slide_count = 0 WHERE id = ?",
             (message, deck_id),
         )
+
+
+def fail_orphans() -> int:
+    """Start-up sweep, after `jobs.fail_orphans`: a deck still `converting` with no queued or
+    running deck job lost its job to a restart. Fail it (clearing its slides) so the teacher can
+    upload again. Returns how many decks."""
+    with db.transaction() as conn:
+        ids = [
+            r["id"]
+            for r in conn.execute(
+                "SELECT id FROM decks WHERE status = 'converting' AND id NOT IN ("
+                " SELECT subject_id FROM jobs WHERE kind = 'deck'"
+                " AND status IN ('queued', 'running'))"
+            )
+        ]
+        for deck_id in ids:
+            conn.execute("DELETE FROM slides WHERE deck_id = ?", (deck_id,))
+            conn.execute(
+                "UPDATE decks SET status = 'failed', error = ?, slide_count = 0 WHERE id = ?",
+                (RESTARTED, deck_id),
+            )
+        return len(ids)
 
 
 def _convert(deck_id: int, sha: str) -> None:
