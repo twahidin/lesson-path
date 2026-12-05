@@ -71,6 +71,7 @@ export default function ClassesPage() {
               <th scope="col">Class</th>
               <th scope="col">Code</th>
               <th scope="col" className="num">Students</th>
+              <th scope="col">Lesson</th>
             </tr>
           </thead>
           <tbody>
@@ -79,6 +80,7 @@ export default function ClassesPage() {
                 <td><Link to={`/teacher/classes/${c.id}`}>{c.name}</Link></td>
                 <td className="class-code">{c.code}</td>
                 <td className="num">{c.student_count}</td>
+                <td>{c.live_run_id !== null && <Link to={`/teacher/runs/${c.live_run_id}`}>Live lesson</Link>}</td>
               </tr>
             ))}
           </tbody>

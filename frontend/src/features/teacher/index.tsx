@@ -7,9 +7,12 @@ import ClassesPage from './ClassesPage'
 import ClassPage from './ClassPage'
 import LessonEditor from './LessonEditor'
 import LessonsPage from './LessonsPage'
+import LiveNow from './LiveNow'
 import LoginPage from './LoginPage'
 import { MeProvider, useIsAdmin } from './me'
 import PinSheet from './PinSheet'
+import PresenterPage from './PresenterPage'
+import RunPage from './RunPage'
 import { Wordmark } from './Wordmark'
 
 /** The signed-in frame: a header with the way home (and, for the admin, to the teacher
@@ -47,6 +50,7 @@ function Home() {
         <li><Link to="/teacher/lessons">Lessons</Link></li>
         <li><Link to="/teacher/classes">Classes</Link></li>
       </ul>
+      <LiveNow />
     </>
   )
 }
@@ -58,12 +62,14 @@ export default function Teacher() {
       <Route path="login" element={<LoginPage />} />
       <Route element={<RequireAuth scope="teacher"><MeProvider><Outlet /></MeProvider></RequireAuth>}>
         <Route path="classes/:cid/pins" element={<PinSheet />} />
+        <Route path="runs/:rid/present" element={<PresenterPage />} />
         <Route element={<Console />}>
           <Route index element={<Home />} />
           <Route path="classes" element={<ClassesPage />} />
           <Route path="classes/:cid" element={<ClassPage />} />
           <Route path="lessons" element={<LessonsPage />} />
           <Route path="lessons/:lid" element={<LessonEditor />} />
+          <Route path="runs/:rid" element={<RunPage />} />
           <Route path="accounts" element={<AccountsPage />} />
         </Route>
       </Route>

@@ -14,7 +14,7 @@ describe('ClassesPage', () => {
     server.use(
       http.get(`${ORIGIN}/api/teacher/classes`, () => HttpResponse.json(rows)),
       http.post(`${ORIGIN}/api/teacher/classes`, () => {
-        rows.push({ id: 1, name: '3A', code: 'K7M2PQ', student_count: 0 })
+        rows.push({ id: 1, name: '3A', code: 'K7M2PQ', student_count: 0, live_run_id: null })
         return HttpResponse.json({ id: 1, name: '3A', code: 'K7M2PQ' }, { status: 201 })
       }),
     )
@@ -41,5 +41,16 @@ describe('ClassesPage', () => {
     await user.click(screen.getByRole('button', { name: 'Create class' }))
     expect((await screen.findByRole('alert')).textContent).toBe("Saved, but the list couldn't refresh. Reload the page.")
     expect(screen.queryByText(/Couldn't create/)).toBeNull()
+  })
+
+  it('links a class with a live lesson to its console, and others to nothing', async () => {
+    server.use(http.get(`${ORIGIN}/api/teacher/classes`, () => HttpResponse.json([
+      { id: 1, name: '3A', code: 'AAAAAA', student_count: 1, live_run_id: 5 },
+      { id: 2, name: '3B', code: 'BBBBBB', student_count: 1, live_run_id: null },
+    ])))
+    mount()
+    const link = await screen.findByRole('link', { name: 'Live lesson' })
+    expect(link.getAttribute('href')).toBe('/teacher/runs/5')
+    expect(screen.getAllByRole('link', { name: 'Live lesson' })).toHaveLength(1)
   })
 })

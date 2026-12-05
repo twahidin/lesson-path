@@ -5,6 +5,7 @@ import type { LessonDetail, Step } from '../../lib/types'
 import { MODULES, isStepType } from '../../modules/registry'
 import '../../styles/console.css'
 import DeckPanel from './DeckPanel'
+import StartPanel from './StartPanel'
 import StepsEditor, { type DraftStep } from './StepsEditor'
 
 const POLL_MS = 2000
@@ -154,6 +155,7 @@ export default function LessonEditor() {
         <h1>{lesson.title}</h1>
         <Link to="/teacher/lessons">All lessons</Link>
       </div>
+      <StartPanel lessonId={lid} />
       <DeckPanel deck={lesson.deck} busy={uploading} error={deckError} onUpload={upload} />
       <StepsEditor
         steps={draft}
