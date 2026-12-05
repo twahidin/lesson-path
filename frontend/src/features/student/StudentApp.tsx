@@ -12,11 +12,11 @@ import TimerTile from './TimerTile'
 import WaitingScreen from './WaitingScreen'
 
 export default function StudentApp() {
-  const { run, me, runId, ended, offline, className, serverOffsetMs, apply } = useStudentPoll()
+  const { run, me, runId, ended, offline, className, serverOffsetMs, polls, apply } = useStudentPoll()
   const who = getStudentMe()
 
   let body
-  if (run && me) body = <Lesson key={run.id} run={run} me={me} apply={apply} />
+  if (run && me) body = <Lesson key={run.id} run={run} me={me} polls={polls} apply={apply} />
   else if (runId !== null) body = <WaitingScreen message="Loading your lesson" />
   else if (ended) body = <WaitingScreen message="The lesson has ended" />
   else body = <WaitingScreen message="Waiting for your teacher to start the lesson" />
@@ -34,13 +34,19 @@ export default function StudentApp() {
   )
 }
 
-function Lesson({ run, me, apply }: {
+function Lesson({ run, me, polls, apply }: {
   run: RunSnapshot
   me: MemberSnapshot
+  polls: number
   apply(partial: Partial<StudentState>): void
 }) {
   // A finished step the student chose to look at again, instead of where they are.
-  const [lookBack, setLookBack] = useState<number | null>(null)
+  const [lookBack, setLookBackRaw] = useState<number | null>(null)
+  // Set by the student's own action, so the view that results takes focus; a view the teacher
+  // changes is announced but never takes focus (that would be disorienting).
+  const ownMove = useRef(false)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const setLookBack = (n: number | null) => { ownMove.current = true; setLookBackRaw(n) }
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const sent = useRef(new Set<number>())
@@ -56,21 +62,30 @@ function Lesson({ run, me, apply }: {
   // nothing to act on; a failure that never reached the server may be retried.
   const stepId = step?.id
   const alreadyOpen = stepId !== undefined && me.opened.includes(stepId)
+  // `polls` is a dependency so a failed post is tried again on the next poll, once per poll.
   useEffect(() => {
     if (stepId === undefined || alreadyOpen || sent.current.has(stepId)) return
     sent.current.add(stepId)
     api.student.opened(stepId).catch((e: unknown) => {
-      if (!(e instanceof ApiError)) sent.current.delete(stepId)
+      if (!(e instanceof ApiError && e.status === 409)) sent.current.delete(stepId)
     })
-  }, [stepId, alreadyOpen])
+  }, [stepId, alreadyOpen, polls])
+
+  const viewKey = atDone ? 'done' : `${shown}`
+  const announcement = atDone ? 'Done. Wait for the class.' : (step?.title ?? '')
+  useEffect(() => {
+    if (ownMove.current) headingRef.current?.focus()
+    ownMove.current = false
+  }, [viewKey])
 
   async function go(to: number) {
     setBusy(true)
     setError(null)
     try {
       const res = await api.student.move(to)
+      ownMove.current = true
       apply({ me: res.me })
-      setLookBack(null)
+      setLookBackRaw(null)
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Could not reach your teacher. Try again.')
     } finally {
@@ -85,7 +100,7 @@ function Lesson({ run, me, apply }: {
   let main
   if (atDone) {
     main = (
-      <DoneScreen steps={stretchSteps} busy={busy} onReview={setLookBack}
+      <DoneScreen steps={stretchSteps} busy={busy} headingRef={headingRef} onReview={setLookBack}
         onBack={() => void go(stretch!.last)} />
     )
   } else if (!step) {
@@ -96,7 +111,7 @@ function Lesson({ run, me, apply }: {
     const View = isStepType(step.type) ? MODULES[step.type].StudentView : null
     main = (
       <section className="learn-step">
-        <h2>{step.title}</h2>
+        <h2 ref={headingRef} tabIndex={-1}>{step.title}</h2>
         {View
           ? <View key={step.id} step={step} run={run} following={stretch === null && looking === null}
               access={access} />
@@ -126,7 +141,8 @@ function Lesson({ run, me, apply }: {
   return (
     <>
       <StepBar run={run} shown={shown} disabled={busy} onReview={setLookBack}
-        onOpen={(i) => { if (i === position) setLookBack(null); else void go(i) }} />
+        onOpen={(i) => { if (i === position) { if (looking !== null) setLookBack(null) } else void go(i) }} />
+      <p className="sr-only" aria-live="polite">{announcement}</p>
       {error && <p className="error" role="alert">{error}</p>}
       {main}
     </>

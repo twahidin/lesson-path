@@ -7,13 +7,14 @@ interface Props {
   /** Step back into the stretch's last step. */
   onBack(): void
   busy: boolean
+  headingRef: React.Ref<HTMLHeadingElement>
 }
 
 /** Shown when the student has finished the stretch and the teacher has not yet moved on. */
-export default function DoneScreen({ steps, onReview, onBack, busy }: Props) {
+export default function DoneScreen({ steps, onReview, onBack, busy, headingRef }: Props) {
   return (
     <section className="learn-center">
-      <h1 className="learn-message">Done. Wait for the class.</h1>
+      <h1 className="learn-message" ref={headingRef} tabIndex={-1}>Done. Wait for the class.</h1>
       <p className="muted">Look back over the steps you did while you wait.</p>
       <ul className="learn-review">
         {steps.map(({ step, position }) => (

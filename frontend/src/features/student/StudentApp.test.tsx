@@ -27,6 +27,8 @@ interface World {
   moves: unknown[]
   opens: unknown[]
   moveStatus: number
+  /** Statuses for successive /opened posts; 204 once they run out. */
+  openStatuses: number[]
 }
 
 /** Plays the server's side of /state faithfully: `run` and `me` are left out when the rev the
@@ -55,13 +57,16 @@ function serve(world: World) {
     }),
     http.post(`${ORIGIN}/api/student/opened`, async ({ request }) => {
       world.opens.push(await request.json())
-      return new HttpResponse(null, { status: 204 })
+      const status = world.openStatuses.shift() ?? 204
+      return status === 204
+        ? new HttpResponse(null, { status })
+        : HttpResponse.json({ detail: 'x' }, { status })
     }),
   )
 }
 
 function mount(over: Partial<World> = {}) {
-  const world: World = { run: runOf(), me: meOf(), moves: [], opens: [], moveStatus: 200, ...over }
+  const world: World = { run: runOf(), me: meOf(), moves: [], opens: [], moveStatus: 200, openStatuses: [], ...over }
   serve(world)
   render(<StudentApp />)
   return world
@@ -170,7 +175,7 @@ describe('StudentApp: a stretch', () => {
     const world = mount({ run: runOf({ stretch }), me: meOf({ rev: 1, position: 2 }) })
     await screen.findByRole('heading', { name: 'Practise' })
     await user.click(screen.getByRole('button', { name: 'Next' }))
-    expect(await screen.findByText('Done. Wait for the class.')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Done. Wait for the class.' })).toBeInTheDocument()
     expect(world.moves).toEqual([{ position: 3 }])
     expect(screen.queryByRole('button', { name: 'Next' })).toBeNull()
 
@@ -178,7 +183,7 @@ describe('StudentApp: a stretch', () => {
     expect(screen.getByRole('heading', { name: 'Explore' })).toBeInTheDocument()
     expect(slideSrc()).toBe(`${BASE}/api/files/img2`)
     await user.click(screen.getByRole('button', { name: 'Back to the lesson' }))
-    expect(screen.getByText('Done. Wait for the class.')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Done. Wait for the class.' })).toBeInTheDocument()
     expect(world.moves).toEqual([{ position: 3 }])
   })
 
@@ -242,6 +247,54 @@ describe('StudentApp: marking steps opened', () => {
     await waitFor(() => expect(world.opens).toHaveLength(1))
     world.run = runOf({ rev: 1, current_step: 2, current_slide: 3 })
     await waitFor(() => expect(world.opens).toEqual([{ step_id: 12 }, { step_id: 13 }]), { timeout: 3000 })
+  })
+})
+
+describe('StudentApp: a failed /opened', () => {
+  it('is posted again on the next poll after a 500, then stops once it succeeds', async () => {
+    const world = mount({ openStatuses: [500] })
+    await waitFor(() => expect(world.opens).toHaveLength(2), { timeout: 4000 })
+    await new Promise((r) => setTimeout(r, 2300))
+    expect(world.opens).toEqual([{ step_id: 12 }, { step_id: 12 }])
+  })
+
+  it('is not retried after a 409', async () => {
+    const world = mount({ openStatuses: [409] })
+    await waitFor(() => expect(world.opens).toHaveLength(1))
+    await new Promise((r) => setTimeout(r, 2300))
+    expect(world.opens).toHaveLength(1)
+  })
+})
+
+describe('StudentApp: focus and announcements', () => {
+  const stretch = { first: 1, last: 2 }
+
+  it('after Next to Done, focus is on the Done heading', async () => {
+    const user = userEvent.setup()
+    mount({ run: runOf({ stretch }), me: meOf({ rev: 1, position: 2 }) })
+    await screen.findByRole('heading', { name: 'Practise' })
+    await user.click(screen.getByRole('button', { name: 'Next' }))
+    const h = await screen.findByRole('heading', { name: 'Done. Wait for the class.' })
+    await waitFor(() => expect(document.activeElement).toBe(h))
+  })
+
+  it('after Review and Back to the lesson, focus follows the view', async () => {
+    const user = userEvent.setup()
+    mount({ run: runOf({ stretch }), me: meOf({ rev: 1, position: 3 }) })
+    await user.click(await screen.findByRole('button', { name: 'Review Explore' }))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Explore' })))
+    await user.click(screen.getByRole('button', { name: 'Back to the lesson' }))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Done. Wait for the class.' })))
+  })
+
+  it('a step the teacher moves the class to is announced, and focus is not moved', async () => {
+    const world = mount()
+    await screen.findByRole('heading', { name: 'Explore' })
+    const live = document.querySelector('[aria-live="polite"]')!
+    expect(live).toHaveTextContent('Explore')
+    world.run = runOf({ rev: 1, current_step: 2, current_slide: 3 })
+    await waitFor(() => expect(live).toHaveTextContent('Practise'), { timeout: 3000 })
+    expect(document.activeElement).toBe(document.body)
   })
 })
 

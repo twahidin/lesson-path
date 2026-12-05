@@ -22,6 +22,8 @@ export interface StudentPoll {
   offline: boolean
   /** A run was live on this device and now none is. */
   ended: boolean
+  /** Counts answered polls; lets a caller retry bookkeeping at most once per poll. */
+  polls: number
   /** Fold a write's response into state now, instead of waiting for the next poll. */
   apply(partial: Partial<StudentState>): void
 }
@@ -39,6 +41,7 @@ export function useStudentPoll(): StudentPoll {
   const [serverOffsetMs, setServerOffsetMs] = useState(0)
   const [offline, setOffline] = useState(false)
   const [ended, setEnded] = useState(false)
+  const [polls, setPolls] = useState(0)
 
   // The revisions the next request sends, and the run they belong to. Refs, not state: they
   // must be current inside the loop, and changing them must not restart it. -1 is the
@@ -98,6 +101,7 @@ export function useStudentPoll(): StudentPoll {
         failures = 0
         setOffline(false)
         merge(res)
+        setPolls((n) => n + 1)
       } catch (e) {
         if (stopped) return
         // 401: lib/api.ts already cleared the token and announced it; RequireAuth redirects.
@@ -131,5 +135,5 @@ export function useStudentPoll(): StudentPoll {
     }
   }, [merge])
 
-  return { run, me, runId, className, serverOffsetMs, offline, ended, apply: merge }
+  return { run, me, runId, className, serverOffsetMs, offline, ended, polls, apply: merge }
 }
