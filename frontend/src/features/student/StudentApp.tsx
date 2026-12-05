@@ -52,6 +52,16 @@ function Lesson({ run, me, polls, apply }: {
   const sent = useRef(new Set<number>())
 
   const stretch = run.stretch
+  // What the class is doing: the stretch's bounds when one is open, else the teacher's step.
+  // When that changes under a student, a look-back and a stale error go: the student is brought
+  // to the new view. A slide change within the same step does not count.
+  const classView = stretch ? `stretch ${stretch.first}-${stretch.last}` : `step ${run.current_step}`
+  const [seenView, setSeenView] = useState(classView)
+  if (seenView !== classView) {
+    setSeenView(classView)
+    setLookBackRaw(null) // not `setLookBack`: a view the teacher changes never takes focus
+    setError(null)
+  }
   const position = viewPosition(run, me.position)
   const looking = lookBack !== null && accessOf(run, lookBack) !== 'locked' ? lookBack : null
   const atDone = stretch !== null && position === stretch.last + 1 && looking === null

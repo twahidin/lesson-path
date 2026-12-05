@@ -227,6 +227,74 @@ describe('StudentApp: a stretch', () => {
   })
 })
 
+describe('StudentApp: the class view changes under a reviewing student', () => {
+  const stretch = { first: 1, last: 2 }
+
+  it('a student reviewing a done stretch step is brought back when the stretch closes', async () => {
+    const user = userEvent.setup()
+    const world = mount({ run: runOf({ stretch }), me: meOf({ rev: 1, position: 3 }) })
+    await user.click(await screen.findByRole('button', { name: 'Review Explore' }))
+    expect(screen.getByRole('heading', { name: 'Explore' })).toBeInTheDocument()
+    world.run = runOf({ rev: 1, stretch: null, current_step: 3, current_slide: 5 })
+    expect(await screen.findByRole('heading', { name: 'Wrap up' }, { timeout: 3000 })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Back to the lesson' })).toBeNull()
+  })
+
+  it('a student reviewing while following is brought to the step the teacher moves to', async () => {
+    const user = userEvent.setup()
+    const world = mount()
+    await user.click(await screen.findByRole('button', { name: 'Step 1, Intro, done' }))
+    expect(screen.getByRole('heading', { name: 'Intro' })).toBeInTheDocument()
+    world.run = runOf({ rev: 1, current_step: 2, current_slide: 3 })
+    expect(await screen.findByRole('heading', { name: 'Practise' }, { timeout: 3000 })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Back to the lesson' })).toBeNull()
+  })
+
+  it('a student reviewing while following is brought back when a stretch opens', async () => {
+    const user = userEvent.setup()
+    const world = mount()
+    await user.click(await screen.findByRole('button', { name: 'Step 1, Intro, done' }))
+    world.run = runOf({ rev: 1, stretch: { first: 1, last: 2 } })
+    expect(await screen.findByRole('button', { name: 'Next' }, { timeout: 3000 })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Explore' })).toBeInTheDocument()
+  })
+
+  it('a slide change within the same step leaves a reviewing student where they are', async () => {
+    const user = userEvent.setup()
+    const world = mount()
+    await user.click(await screen.findByRole('button', { name: 'Step 1, Intro, done' }))
+    world.run = runOf({
+      rev: 1, current_slide: 3, timer: { ends_at: new Date(Date.now() + 60000).toISOString(), label: 'Timer' },
+    })
+    // the timer only shows once the poll has delivered the new snapshot
+    await screen.findByText(/Timer/, {}, { timeout: 3000 })
+    expect(screen.getByRole('heading', { name: 'Intro' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Back to the lesson' })).toBeInTheDocument()
+  })
+
+  it('a refused-move message goes when the class view changes', async () => {
+    const user = userEvent.setup()
+    const world = mount({ run: runOf({ stretch }), moveStatus: 409 })
+    await screen.findByRole('heading', { name: 'Explore' })
+    await user.click(screen.getByRole('button', { name: 'Next' }))
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    world.run = runOf({ rev: 1, stretch: null, current_step: 3, current_slide: 5 })
+    await screen.findByRole('heading', { name: 'Wrap up' }, { timeout: 3000 })
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('the teacher moving the class is announced and does not take focus from a reviewing student', async () => {
+    const user = userEvent.setup()
+    const world = mount()
+    await user.click(await screen.findByRole('button', { name: 'Step 1, Intro, done' }))
+    const live = document.querySelector('[aria-live="polite"]')!
+    ;(document.activeElement as HTMLElement).blur() // the student's own review click focused the heading
+    world.run = runOf({ rev: 1, current_step: 2, current_slide: 3 })
+    await waitFor(() => expect(live).toHaveTextContent('Practise'), { timeout: 3000 })
+    expect(document.activeElement).toBe(document.body)
+  })
+})
+
 describe('StudentApp: marking steps opened', () => {
   it('posts /opened once for the displayed step, however many polls pass', async () => {
     const world = mount()
