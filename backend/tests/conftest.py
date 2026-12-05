@@ -89,3 +89,14 @@ def helper_client():
     """A plain (non-admin) teacher `helper`/`pw`, logged in through the real route: the account
     the admin creates from the console, which cannot manage accounts."""
     return _signed_in("helper", "pw", is_admin=False)
+
+
+@pytest.fixture
+def fake_convert():
+    """Slide conversion draws placeholder slides instead of calling LibreOffice. Opt-in:
+    test_convert checks the real selection logic and must not see an override."""
+    from app.services import convert
+
+    convert.set_converter(convert.fake_converter)
+    yield
+    convert.set_converter(None)
