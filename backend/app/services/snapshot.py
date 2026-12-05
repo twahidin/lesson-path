@@ -15,7 +15,9 @@ from typing import Any
 from app import db
 from app.services import decks, lessons
 
-_cache: dict[int, tuple[int, dict[str, Any]]] = {}
+# run id -> (rev, started_at, snapshot). `started_at` guards against an id that was deleted and
+# reused: a different run at the same rev must never hit.
+_cache: dict[int, tuple[int, str, dict[str, Any]]] = {}
 
 
 def clear_cache() -> None:
@@ -31,6 +33,7 @@ def _build(conn: sqlite3.Connection, run_id: int) -> dict[str, Any]:
     return {
         "id": r["id"],
         "rev": r["rev"],
+        "started_at": r["started_at"],
         "status": r["status"],
         "title": r["title"],
         "current_step": r["current_step"],
@@ -56,16 +59,16 @@ def run(run_id: int) -> dict[str, Any]:
     """The run's snapshot. LookupError when it does not exist."""
     conn = db.connect()
     try:
-        row = conn.execute("SELECT rev FROM runs WHERE id = ?", (run_id,)).fetchone()
+        row = conn.execute("SELECT rev, started_at FROM runs WHERE id = ?", (run_id,)).fetchone()
         if row is None:
             _cache.pop(run_id, None)
             raise LookupError(f"run {run_id} does not exist")
         hit = _cache.get(run_id)
-        if hit is not None and hit[0] == row["rev"]:
-            return hit[1]
+        if hit is not None and hit[0] == row["rev"] and hit[1] == row["started_at"]:
+            return hit[2]
         built = _build(conn, run_id)
         # keyed by the revision the build itself read, which a concurrent write may have moved on
-        _cache[run_id] = (built["rev"], built)
+        _cache[run_id] = (built["rev"], built.pop("started_at"), built)
         return built
     finally:
         conn.close()

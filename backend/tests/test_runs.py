@@ -310,3 +310,94 @@ def test_list_for_and_live_run_id_on_classes(world):
     assert [r["id"] for r in live] == [second]
     assert set(live[0]) == {"id", "lesson_id", "lesson_title", "class_id", "class_name", "started_at"}
     assert [r["id"] for r in runs.list_for(world.tid)] == [second, world.rid]
+
+
+def _shrink_steps(world):
+    runs.end(world.rid)
+    lessons.replace_steps(world.tid, world.lid, [
+        {"type": "slides", "title": "", "settings": {"first": 1, "last": 2}}])
+
+
+def test_reopen_reseats_a_position_the_edited_lesson_no_longer_has(world):
+    runs.go_to(world.rid, 1, 4)
+    runs.open_stretch(world.rid, 1, 1)
+    _shrink_steps(world)
+    runs.reopen(world.rid)
+    r = row(world.rid)
+    assert r["status"] == "live"
+    assert (r["current_step"], r["current_slide"]) == (0, 1)
+    assert r["stretch_first"] is None and r["stretch_last"] is None
+
+
+def test_reopen_keeps_a_stretch_that_still_fits(world):
+    runs.open_stretch(world.rid, 0, 1)
+    runs.end(world.rid)
+    runs.reopen(world.rid)
+    assert (row(world.rid)["stretch_first"], row(world.rid)["stretch_last"]) == (0, 1)
+
+
+def test_reopen_is_refused_for_a_lesson_problem(world):
+    runs.end(world.rid)
+    p = world.tmp_path / "short.pptx"
+    make_pptx.build(p, [("T1", ""), ("T2", ""), ("T3", "")])
+    decks.begin(world.tid, world.lid, p)
+    problem = lessons.problems(world.lid)[0]
+    with pytest.raises(errors.Blocked) as e:
+        runs.reopen(world.rid)
+    assert e.value.reason == problem
+    assert row(world.rid)["status"] == "ended"
+
+
+def test_reopen_is_refused_while_the_deck_is_converting(world):
+    runs.end(world.rid)
+    c = db.connect()
+    try:
+        c.execute("UPDATE decks SET status = 'converting' WHERE lesson_id = ?", (world.lid,))
+    finally:
+        c.close()
+    with pytest.raises(errors.Blocked, match="deck isn't ready"):
+        runs.reopen(world.rid)
+    assert row(world.rid)["status"] == "ended" and row(world.rid)["rev"] == 1
+
+
+def test_reopen_is_refused_without_steps(world):
+    runs.end(world.rid)
+    lessons.replace_steps(world.tid, world.lid, [])
+    with pytest.raises(errors.Blocked, match="Add a step first"):
+        runs.reopen(world.rid)
+
+
+def test_reopen_gate_order_matches_start(world):
+    runs.end(world.rid)
+    runs.start(world.tid, world.lid, world.cid)  # the class is busy again
+    # a live run blocks edits, so check the class refusal on its own
+    with pytest.raises(errors.Blocked, match="3A already has a live lesson"):
+        runs.reopen(world.rid)
+
+
+def _force(rid, **cols):
+    c = db.connect()
+    try:
+        for k, v in cols.items():
+            c.execute(f"UPDATE runs SET {k} = ? WHERE id = ?", (v, rid))
+    finally:
+        c.close()
+
+
+def test_back_never_indexes_outside_the_steps(world):
+    _force(world.rid, current_step=7, current_slide=40)
+    for direction in ("back", "next"):
+        with pytest.raises(errors.Blocked):
+            runs.move(world.rid, direction, expected=(7, 40))
+    assert row(world.rid)["rev"] == 0
+
+
+def test_close_stretch_with_no_steps_is_blocked_not_an_error(world):
+    runs.open_stretch(world.rid, 0, 1)
+    c = db.connect()
+    try:
+        c.execute("DELETE FROM steps WHERE lesson_id = ?", (world.lid,))
+    finally:
+        c.close()
+    with pytest.raises(errors.Blocked):
+        runs.close_stretch(world.rid, None)

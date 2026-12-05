@@ -3,7 +3,7 @@
 -- `stretch_last` are step positions while a stretch is open (kept when it closes, so a reopened
 -- run can find students again). `rev` is bumped by every write; polls are cached by it.
 CREATE TABLE runs (
-    id            INTEGER PRIMARY KEY,
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
     lesson_id     INTEGER NOT NULL REFERENCES lessons(id) ON DELETE CASCADE,
     class_id      INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
     status        TEXT NOT NULL CHECK (status IN ('live', 'ended')),

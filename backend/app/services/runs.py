@@ -41,22 +41,32 @@ def live_row(conn: sqlite3.Connection, run_id: int) -> sqlite3.Row:
     return row
 
 
+def _gate(
+    conn: sqlite3.Connection, lesson_id: int, class_id: int, class_name: str
+) -> list[dict[str, Any]]:
+    """The refusals a run must pass to be live, in order: no steps, a lesson problem (a deck
+    that is converting or failed included), the class already live. Returns the steps. Shared
+    by `start` and `reopen`."""
+    steps = lessons.steps(lesson_id)
+    if not steps:
+        raise Blocked("Add a step first")
+    problems = lessons.problems(lesson_id)
+    if problems:
+        raise Blocked(problems[0])
+    if conn.execute(
+        "SELECT 1 FROM runs WHERE class_id = ? AND status = 'live'", (class_id,)
+    ).fetchone():
+        raise Blocked(f"{class_name} already has a live lesson")
+    return steps
+
+
 def start(teacher_id: int, lesson_id: int, class_id: int) -> int:
     """Begin a run. LookupError when the lesson or the class is not the teacher's."""
     lessons.get_owned(teacher_id, lesson_id)
     cls = classes.get_owned(teacher_id, class_id)
     with db.transaction() as conn:
-        steps = lessons.steps(lesson_id)
-        if not steps:
-            raise Blocked("Add a step first")
-        problems = lessons.problems(lesson_id)
-        if problems:
-            raise Blocked(problems[0])
+        steps = _gate(conn, lesson_id, class_id, cls["name"])
         already = Blocked(f"{cls['name']} already has a live lesson")
-        if conn.execute(
-            "SELECT 1 FROM runs WHERE class_id = ? AND status = 'live'", (class_id,)
-        ).fetchone():
-            raise already
         rng = _slide_range(steps[0])
         try:
             cur = conn.execute(
@@ -131,11 +141,13 @@ def end(run_id: int) -> None:
 
 
 def reopen(run_id: int) -> None:
-    """Make an ended run live again, where it was. Blocked when the class has another live run.
-    Reopening a live run does nothing."""
+    """Make an ended run live again, where it was, under the same refusals as `start` (the
+    lesson may have been edited since). A position the edited lesson no longer has is re-seated
+    on its last step and slide, and a stretch that no longer fits is cleared. Reopening a live
+    run does nothing."""
     with db.transaction() as conn:
         row = conn.execute(
-            "SELECT r.status, r.class_id, c.name FROM runs r JOIN classes c ON c.id = r.class_id"
+            "SELECT r.*, c.name AS class_name FROM runs r JOIN classes c ON c.id = r.class_id"
             " WHERE r.id = ?",
             (run_id,),
         ).fetchone()
@@ -143,12 +155,21 @@ def reopen(run_id: int) -> None:
             raise LookupError(f"run {run_id} does not exist")
         if row["status"] == "live":
             return
-        if conn.execute(
-            "SELECT 1 FROM runs WHERE class_id = ? AND status = 'live'", (row["class_id"],)
-        ).fetchone():
-            raise Blocked(f"{row['name']} already has a live lesson")
+        steps = _gate(conn, row["lesson_id"], row["class_id"], row["class_name"])
+        step = min(row["current_step"], len(steps) - 1)
+        slide = row["current_slide"]
+        rng = _slide_range(steps[step])
+        if rng is not None:
+            slide = min(max(slide, rng[0]), rng[1])
+        first, last = row["stretch_first"], row["stretch_last"]
+        if first is not None and not (0 <= first <= last < len(steps)):
+            first = last = None
         bump(conn, run_id)
-        conn.execute("UPDATE runs SET status = 'live', ended_at = NULL WHERE id = ?", (run_id,))
+        conn.execute(
+            "UPDATE runs SET status = 'live', ended_at = NULL, current_step = ?,"
+            " current_slide = ?, stretch_first = ?, stretch_last = ? WHERE id = ?",
+            (step, slide, first, last, run_id),
+        )
 
 
 def _set_position(conn: sqlite3.Connection, run_id: int, step: int, slide: int | None) -> None:
@@ -175,6 +196,8 @@ def move(
             raise Blocked(MOVED_ON)
         steps = lessons.steps(run["lesson_id"])
         step, slide = here
+        if not 0 <= step < len(steps):
+            raise Blocked(MOVED_ON)  # the lesson was edited under it; never index outside
         rng = _slide_range(steps[step]) if step < len(steps) else None
         if direction == "next":
             if rng and slide < rng[1]:
@@ -235,6 +258,8 @@ def close_stretch(run_id: int, to: int | None = None) -> None:
         if run["stretch_first"] is None:
             raise Blocked("No stretch is open")
         steps = lessons.steps(run["lesson_id"])
+        if not steps:
+            raise Blocked("Add a step first")
         last_step = len(steps) - 1
         target = run["stretch_last"] + 1 if to is None else to
         if target < 0:
