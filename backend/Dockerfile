@@ -22,6 +22,12 @@ COPY backend/app ./app
 RUN pip install --no-cache-dir -c constraints.txt .
 
 ENV TLP_SOFFICE_PATH=soffice
+# The database and every uploaded or converted file live under /data. /data MUST be a mounted
+# volume (on Railway, a Volume at /data): without one every redeploy starts empty and loses
+# the classes, lessons and slides.
+ENV TLP_DATABASE_PATH=/data/tlp.sqlite TLP_FILES_DIR=/data/files
+# The directory exists so the image still starts without a volume (for a quick local run).
+RUN mkdir -p /data
 
 # One worker, one replica: job tables and caches are per-process. Never add --workers.
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

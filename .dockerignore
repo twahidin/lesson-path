@@ -1,0 +1,16 @@
+# The build context is the repository root. Keep out what the image must never contain
+# (secrets, databases, uploads) and what only slows the build.
+.git
+.claude
+.superpowers
+**/node_modules
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/*.sqlite*
+**/.env
+**/files
+frontend/dist
+**/test-results
+**/playwright-report
+**/.DS_Store
