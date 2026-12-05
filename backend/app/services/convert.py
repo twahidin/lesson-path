@@ -4,6 +4,7 @@ The real converter runs LibreOffice (pptx to pdf) then poppler's pdftoppm (pdf t
 subprocesses; a background job calls it, so it may take a while. The fake draws plain
 placeholder slides so tests and demos need neither tool."""
 import io
+import logging
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -15,6 +16,8 @@ from pptx import Presentation
 
 from app.config import settings
 from app.core.errors import UserFacingError
+
+log = logging.getLogger(__name__)
 
 SLIDE_WIDTH = 1920
 THUMB_WIDTH = 320
@@ -43,6 +46,7 @@ def _step(args: list[str]) -> None:
     try:
         _run(args, settings.convert_timeout_seconds)
     except subprocess.TimeoutExpired as e:
+        log.warning("%s timed out after %s s", args[0], e.timeout)
         raise ConvertError(
             "The conversion took too long. Try a smaller file, or split the deck."
         ) from e
@@ -51,6 +55,10 @@ def _step(args: list[str]) -> None:
             f"The slide converter is not set up on this server ({args[0]} was not found)."
         ) from e
     except subprocess.CalledProcessError as e:
+        stderr = e.stderr
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode(errors="replace")
+        log.warning("%s failed (exit %s): %s", args[0], e.returncode, (stderr or "")[-2000:])
         raise ConvertError(
             "The slides couldn't be converted. Check the file opens in PowerPoint."
         ) from e
