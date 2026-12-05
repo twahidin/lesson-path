@@ -1,7 +1,7 @@
 import { getToken, onUnauthorized, type Scope } from './auth'
 import type {
-  ClassDetail, ClassSummary, LessonDetail, LessonSummary, MemberSnapshot, Step, StepInput,
-  StudentRow, StudentState, TeacherAccount, TeacherMe,
+  ClassDetail, ClassSummary, LessonDetail, LessonSummary, LiveRunRow, MemberSnapshot, RunLive,
+  RunSnapshot, Step, StepInput, StudentRow, StudentState, TeacherAccount, TeacherMe,
 } from './types'
 
 export const BASE = (import.meta.env.VITE_API_BASE ?? 'http://localhost:8000').replace(/\/+$/, '')
@@ -161,6 +161,37 @@ export const api = {
       },
       putSteps: (lid: number, steps: StepInput[]) =>
         t<{ steps: Step[]; problems: string[] }>('PUT', `/api/teacher/lessons/${lid}/steps`, { steps }),
+    },
+    /** The teacher's own runs. Another teacher's id answers 404. Every write answers
+     *  `{run: snapshot}` (apply it at once); a refusal is 409 with a `detail` to show, a bad
+     *  value 422. `live` is the poll: `run` comes back only when its rev differs from `rev`. */
+    runs: {
+      start: (lessonId: number, classId: number) =>
+        t<{ id: number }>('POST', '/api/teacher/runs', { lesson_id: lessonId, class_id: classId }),
+      listLive: () => t<LiveRunRow[]>('GET', '/api/teacher/runs?live=1'),
+      live: (rid: number, rev: number, init?: RequestInit) =>
+        t<RunLive>('GET', `/api/teacher/runs/${rid}/live?rev=${rev}`, undefined, init),
+      notes: (rid: number) =>
+        t<{ position: number; notes: string }[]>('GET', `/api/teacher/runs/${rid}/notes`),
+      move: (rid: number, direction: 'next' | 'back', expectedStep: number, expectedSlide: number) =>
+        t<{ run: RunSnapshot }>('POST', `/api/teacher/runs/${rid}/move`,
+          { direction, expected_step: expectedStep, expected_slide: expectedSlide }),
+      goto: (rid: number, step: number, slide?: number) =>
+        t<{ run: RunSnapshot }>('POST', `/api/teacher/runs/${rid}/goto`,
+          slide === undefined ? { step } : { step, slide }),
+      openStretch: (rid: number, first: number, last: number) =>
+        t<{ run: RunSnapshot }>('POST', `/api/teacher/runs/${rid}/stretch`, { first, last }),
+      closeStretch: (rid: number, to?: number) =>
+        t<{ run: RunSnapshot }>('POST', `/api/teacher/runs/${rid}/stretch/close`,
+          to === undefined ? {} : { to }),
+      setTimer: (rid: number, seconds: number) =>
+        t<{ run: RunSnapshot }>('POST', `/api/teacher/runs/${rid}/timer`, { seconds }),
+      extendTimer: (rid: number, seconds: number) =>
+        t<{ run: RunSnapshot }>('POST', `/api/teacher/runs/${rid}/timer/extend`, { seconds }),
+      clearTimer: (rid: number) =>
+        t<{ run: RunSnapshot }>('DELETE', `/api/teacher/runs/${rid}/timer`),
+      end: (rid: number) => t<{ run: RunSnapshot }>('POST', `/api/teacher/runs/${rid}/end`),
+      reopen: (rid: number) => t<{ run: RunSnapshot }>('POST', `/api/teacher/runs/${rid}/reopen`),
     },
   },
 }

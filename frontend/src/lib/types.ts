@@ -21,6 +21,8 @@ export interface ClassSummary {
   name: string
   code: string
   student_count: number
+  /** The class's live run, or null. */
+  live_run_id: number | null
 }
 
 /** A student as the teacher sees them. `locked` is decided by the server against its clock;
@@ -128,4 +130,40 @@ export interface StudentState {
   run_id: number | null
   run?: RunSnapshot
   me?: MemberSnapshot
+}
+
+/** One student on the teacher's dashboard. `view_step` is a 0-based step position or null. */
+export interface DashboardStudent {
+  id: number
+  name: string
+  online: boolean
+  view_step: number | null
+  done: boolean
+  stuck: boolean
+  steps: Record<string, 'not_started' | 'opened'>
+}
+
+/** The teacher's view of who is where (Task 14 fills it in). */
+export interface Dashboard {
+  students: DashboardStudent[]
+  steps: { id: number; position: number; type: string; title: string; summary: Record<string, unknown> }[]
+  online: number
+  of: number
+}
+
+/** `GET /api/teacher/runs/{rid}/live`: `run` rides along only when its rev moved. */
+export interface RunLive {
+  server_time: string
+  run?: RunSnapshot
+  dashboard: Dashboard
+}
+
+/** A row of `GET /api/teacher/runs?live=1`. */
+export interface LiveRunRow {
+  id: number
+  lesson_id: number
+  lesson_title: string
+  class_id: number
+  class_name: string
+  started_at: string
 }
