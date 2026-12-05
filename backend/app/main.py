@@ -12,13 +12,14 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app import db
 from app.api import cors
+from app.api import files as files_api
 from app.api import signin
 from app.api.teacher import accounts as teacher_accounts
 from app.api.teacher import auth as teacher_auth
 from app.api.teacher import classes as teacher_classes
 from app.config import settings
 from app.core.errors import Blocked
-from app.services import teachers
+from app.services import jobs, teachers
 
 
 def _log_app_info_to_stderr() -> None:
@@ -95,7 +96,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     finally:
         conn.close()
     _seed_admin()
-    # Task 6 adds `jobs.fail_orphans()` here: a restart killed every pool thread.
+    jobs.fail_orphans()  # a restart killed every pool thread
     yield
 
 
@@ -116,6 +117,7 @@ cors.install(app)
 app.add_middleware(ProcessTimeMiddleware)   # added last, so outermost: it times preflights too
 
 app.include_router(signin.router)
+app.include_router(files_api.router)
 app.include_router(teacher_auth.router)
 app.include_router(teacher_accounts.router)
 app.include_router(teacher_classes.router)

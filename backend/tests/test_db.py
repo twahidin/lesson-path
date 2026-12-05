@@ -65,7 +65,7 @@ def test_a_failing_migration_leaves_no_trace(conn, tmp_path, monkeypatch):
         db.migrate(conn)
     names = {r[0] for r in conn.execute("select name from sqlite_master")}
     assert "half" not in names
-    assert db.schema_version(conn) == 2  # still at the last real migration; 0099 was not recorded
+    assert db.schema_version(conn) == 3  # still at the last real migration; 0099 was not recorded
 
 
 def test_transaction_commits_on_success_and_rolls_back_on_error(conn):

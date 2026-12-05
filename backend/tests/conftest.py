@@ -7,7 +7,8 @@ from app import db
 from app.config import settings
 from app.core import security
 from app.main import app
-from app.services import teachers
+from app.services import jobs, teachers
+from fakes import InlineExecutor
 
 
 def _clock_at(offset: timedelta) -> str:
@@ -34,6 +35,14 @@ def _db(tmp_path, monkeypatch):
         c.close()
     yield
     db.set_clock(None)
+
+
+@pytest.fixture(autouse=True)
+def _inline_jobs():
+    """Jobs run on the calling thread, so one has finished when `jobs.start` returns."""
+    jobs.set_executor(InlineExecutor())
+    yield
+    jobs.set_executor(None)
 
 
 @pytest.fixture(autouse=True)
