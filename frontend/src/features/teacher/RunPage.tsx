@@ -6,6 +6,7 @@ import { useRunPoll } from '../../lib/runPoll'
 import type { RunSnapshot } from '../../lib/types'
 import '../../styles/console.css'
 import ControlBar, { slideIndexes } from './ControlBar'
+import Dashboard from './Dashboard'
 import StretchPanel from './StretchPanel'
 import TimerPanel from './TimerPanel'
 import { useRunMove } from './useRunMove'
@@ -17,7 +18,7 @@ const FAILED = "Couldn't do that. Try again."
  *  the page true when another window moves the lesson. */
 export default function RunPage() {
   const rid = Number(useParams().rid)
-  const { run, serverOffsetMs, offline, missing, apply } = useRunPoll(rid)
+  const { run, dashboard, serverOffsetMs, offline, missing, apply } = useRunPoll(rid)
   const move = useRunMove(rid, run, apply)
   const [notes, setNotes] = useState<{ position: number; notes: string }[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -151,8 +152,7 @@ export default function RunPage() {
         </>
       )}
 
-      {/* Task 14 adds the Dashboard component here: who is online and where. */}
-      <section data-testid="dashboard-slot" aria-label="Class dashboard" />
+      {dashboard && <Dashboard dashboard={dashboard} />}
 
       {confirmEnd && (
         <ConfirmDialog

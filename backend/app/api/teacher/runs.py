@@ -8,7 +8,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.api.deps import get_teacher
-from app.services import decks, runs, snapshot, timers
+from app import db
+from app.services import dashboard, decks, runs, snapshot, timers
 
 router = APIRouter(prefix="/api/teacher/runs", tags=["teacher"])
 
@@ -77,6 +78,22 @@ def start(body: StartIn, tid: Teacher) -> dict[str, int]:
 @router.get("")
 def list_runs(tid: Teacher, live: int = 0) -> list[dict[str, Any]]:
     return runs.list_for(tid, live_only=bool(live))
+
+
+@router.get("/{rid}/live")
+def live(rid: int, tid: Teacher, rev: int = -1) -> dict[str, Any]:
+    """The console's poll: `run` only when its revision differs from `rev`, the dashboard every
+    time (online status moves with the clock). 200 for an ended run too."""
+    _owned(tid, rid)
+    try:
+        snap = snapshot.run(rid)
+        body: dict[str, Any] = {"server_time": db.now()}
+        if snap["rev"] != rev:
+            body["run"] = snap
+        body["dashboard"] = dashboard.live(rid)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="run not found") from None
+    return body
 
 
 @router.get("/{rid}/notes")

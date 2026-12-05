@@ -204,3 +204,19 @@ describe('RunPage projector', () => {
     expect(open).toHaveBeenCalledWith('/teacher/runs/9/present', '_blank')
   })
 })
+
+describe('RunPage dashboard', () => {
+  it('shows the live dashboard the poll brings', async () => {
+    mount({
+      dashboard: {
+        students: [{ id: 1, name: 'Aisha', online: true, view_step: 1, done: false, stuck: false, steps: { '12': 'opened' } }],
+        steps: [{ id: 12, position: 1, type: 'slides', title: 'Explore', summary: { viewed: 1, of: 1 } }],
+        online: 1, of: 1,
+      },
+    })
+    await ready()
+    expect(await screen.findByText('1 of 1 online')).toBeInTheDocument()
+    expect(screen.getByRole('table', { name: 'Students' })).toBeInTheDocument()
+    expect(screen.getByText('Aisha')).toBeInTheDocument()
+  })
+})

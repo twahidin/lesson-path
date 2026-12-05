@@ -1,0 +1,64 @@
+import type { Dashboard as DashboardData, DashboardStudent } from '../../lib/types'
+
+/** The step's live summary in words. Slides report `viewed` of `of`; a step type without that
+ *  shape shows nothing rather than a guess. */
+function summaryText(summary: Record<string, unknown>): string {
+  const { viewed, of } = summary
+  return typeof viewed === 'number' && typeof of === 'number' ? `${viewed} of ${of} viewed` : ''
+}
+
+function where(s: DashboardStudent, titles: Map<number, string>): string {
+  if (s.done) return 'Done'
+  if (s.view_step === null) return 'Not joined'
+  return titles.get(s.view_step) || 'Untitled'
+}
+
+/** Who is in the class, who is online and where each student is, one row per student and one
+ *  column per step. Presentation only: the numbers come from the server's dashboard. */
+export default function Dashboard({ dashboard }: { dashboard: DashboardData }) {
+  const titles = new Map(dashboard.steps.map((s) => [s.position, s.title]))
+  return (
+    <section className="card dash" aria-label="Class dashboard">
+      <h2 className="card-title">{dashboard.online} of {dashboard.of} online</h2>
+      {dashboard.students.length === 0 ? (
+        <p className="muted">No students in this class yet.</p>
+      ) : (
+        <div className="dash-scroll">
+          <table className="table dash-table">
+            <caption className="visually-hidden">Students</caption>
+            <thead>
+              <tr>
+                <th scope="col">Student</th>
+                <th scope="col">Now on</th>
+                {dashboard.steps.map((st) => (
+                  <th scope="col" key={st.id}>
+                    <span className="dash-step">{st.title || 'Untitled'}</span>
+                    <span className="dash-summary">{summaryText(st.summary)}</span>
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {dashboard.students.map((s) => (
+                <tr key={s.id} className={s.stuck ? 'dash-stuck' : undefined}>
+                  <td>
+                    <span className={`dash-dot ${s.online ? 'is-online' : 'is-offline'}`} aria-hidden="true" />
+                    {s.name}
+                    <span className="visually-hidden"> {s.online ? 'online' : 'offline'}</span>
+                  </td>
+                  <td>
+                    <span className="dash-where">{where(s, titles)}</span>
+                    {s.stuck && <strong className="dash-flag"> Stuck</strong>}
+                  </td>
+                  {dashboard.steps.map((st) => (
+                    <td key={st.id}>{s.steps[String(st.id)] === 'opened' ? 'Opened' : '—'}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  )
+}

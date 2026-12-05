@@ -31,6 +31,8 @@ export interface RunWorld {
   muteLive: boolean
   /** The next this-many /notes reads fail with a 500. */
   notesFail: number
+  /** What /live answers as the dashboard. */
+  dashboard: Dashboard
 }
 
 /** The server's side of a run: /live, /notes and every write. A write bumps the rev and
@@ -39,7 +41,8 @@ export function serveRun(over: Partial<RunWorld> = {}): RunWorld {
   const world: RunWorld = {
     run: runOf(),
     notes: slides.map((_, i) => ({ position: i + 1, notes: `Notes ${i + 1}` })),
-    calls: [], refuse: null, delayMs: 0, liveRevs: [], muteLive: false, notesFail: 0, ...over,
+    calls: [], refuse: null, delayMs: 0, liveRevs: [], muteLive: false, notesFail: 0,
+    dashboard: dashboardOf(), ...over,
   }
   const bump = (patch: Partial<RunSnapshot>) => { world.run = { ...world.run, ...patch, rev: world.run.rev + 1 } }
   const write = (suffix: string, method: 'post' | 'delete', apply: (b: any) => void) =>
@@ -63,7 +66,7 @@ export function serveRun(over: Partial<RunWorld> = {}): RunWorld {
       return HttpResponse.json({
         server_time: new Date().toISOString(),
         ...(rev !== world.run.rev && !world.muteLive ? { run: world.run } : {}),
-        dashboard: dashboardOf(),
+        dashboard: world.dashboard,
       })
     }),
     http.get(`${ORIGIN}/api/teacher/runs/9/notes`, () => {
