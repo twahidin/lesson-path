@@ -19,7 +19,7 @@ from app.api.teacher import auth as teacher_auth
 from app.api.teacher import classes as teacher_classes
 from app.config import settings
 from app.core.errors import Blocked
-from app.services import jobs, teachers
+from app.services import convert, jobs, teachers
 
 
 def _log_app_info_to_stderr() -> None:
@@ -130,9 +130,4 @@ def health() -> dict[str, Any]:
         schema = db.schema_version(conn)
     finally:
         conn.close()
-    # Task 7 replaces this with `convert.kind()`.
-    return {
-        "ok": True,
-        "schema": schema,
-        "converter": "fake" if settings.fake_converter else "libreoffice",
-    }
+    return {"ok": True, "schema": schema, "converter": convert.kind()}
