@@ -8,7 +8,7 @@ import '../../styles/console.css'
 type Pending =
   | { kind: 'reset'; student: StudentRow }
   | { kind: 'remove'; student: StudentRow }
-  | { kind: 'delete' }
+  | { kind: 'delete'; live: boolean | null } // null: could not tell whether a lesson is live
 
 const STALE = "Saved, but the list couldn't refresh. Reload the page."
 
@@ -95,7 +95,7 @@ export default function ClassPage() {
     const ok = await act(
       async () => { await api.teacher.classes.rename(cid, renaming.trim()) },
       (err) => (err instanceof ApiError && err.status === 422
-        ? 'A class name is 1 to 40 characters.' : "Couldn't rename the class. Try again."),
+        ? 'A class name is 1 to 60 characters.' : "Couldn't rename the class. Try again."),
     )
     if (ok && alive.current) setRenaming(null)
   }
@@ -159,6 +159,16 @@ export default function ClassPage() {
     if (alive.current) setPending(null)
   }
 
+  /** The delete confirmation says when a live lesson goes with the class; the class list is
+   *  where that is known. If it cannot be read the dialog still opens, in softer words. */
+  async function askDelete() {
+    let live: boolean | null = null
+    try {
+      live = (await api.teacher.classes.list()).find((c) => c.id === cid)?.live_run_id != null
+    } catch { /* ask without knowing */ }
+    if (alive.current) setPending({ kind: 'delete', live })
+  }
+
   const dialog = pending && (
     pending.kind === 'reset' ? {
       title: `Reset ${pending.student.name}'s PIN?`,
@@ -170,7 +180,10 @@ export default function ClassPage() {
       label: 'Remove student',
     } : {
       title: `Delete ${cls.name}?`,
-      body: "The class, its students and their PINs are deleted. This can't be undone.",
+      body: "The class, its students and their PINs are deleted."
+        + (pending.live === true ? ' Its live lesson will end too.'
+          : pending.live === null ? ' If it has a live lesson, that will end too.' : '')
+        + " This can't be undone.",
       label: 'Delete class',
     }
   )
@@ -275,7 +288,7 @@ export default function ClassPage() {
       </form>
 
       <p>
-        <button type="button" className="btn" onClick={() => setPending({ kind: 'delete' })}>Delete class</button>
+        <button type="button" className="btn" onClick={() => void askDelete()}>Delete class</button>
       </p>
 
       {pending && dialog && (

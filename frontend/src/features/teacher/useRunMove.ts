@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react'
-import { api, ApiError } from '../../lib/api'
+import { api, failureMessage } from '../../lib/api'
 import type { RunPoll } from '../../lib/runPoll'
 import type { RunSnapshot } from '../../lib/types'
 
@@ -23,7 +23,7 @@ export function useRunMove(rid: number, run: RunSnapshot | null, apply: RunPoll[
       if (alive.current) apply({ run: res.run })
       return null
     } catch (e) {
-      return e instanceof ApiError ? e.message : "Couldn't move. Try again."
+      return failureMessage(e)
     } finally {
       flying.current = false
     }

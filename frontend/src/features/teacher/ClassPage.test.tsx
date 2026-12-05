@@ -184,6 +184,16 @@ describe('ClassPage', () => {
     expect(sent).toEqual({ name: '3B' })
   })
 
+  it('says a class name is 1 to 60 characters when the server refuses a rename', async () => {
+    serve([])
+    server.use(http.patch(`${ORIGIN}/api/teacher/classes/7`, () => HttpResponse.json({ detail: [] }, { status: 422 })))
+    mount()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Rename' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect((await screen.findByRole('alert')).textContent).toBe('A class name is 1 to 60 characters.')
+  })
+
   it('links to the PIN sheet', async () => {
     serve([])
     mount()
@@ -191,8 +201,37 @@ describe('ClassPage', () => {
     expect(link.getAttribute('href')).toBe('/teacher/classes/7/pins')
   })
 
+  const serveList = (live_run_id: number | null) => server.use(
+    http.get(`${ORIGIN}/api/teacher/classes`, () => HttpResponse.json(
+      [{ id: 7, name: '3A', code: 'K7M2PQ', student_count: 0, live_run_id }])))
+
+  it('says a live lesson ends with the class when there is one, and not otherwise', async () => {
+    const user = userEvent.setup()
+    serve([])
+    serveList(5)
+    const first = mount()
+    await user.click(await screen.findByRole('button', { name: 'Delete class' }))
+    expect(within(screen.getByRole('dialog')).getByText(/Its live lesson will end too\./)).toBeTruthy()
+    first.unmount()
+    serveList(null)
+    mount()
+    await user.click(await screen.findByRole('button', { name: 'Delete class' }))
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByText(/can't be undone/)).toBeTruthy()
+    expect(within(dialog).queryByText(/live lesson/)).toBeNull()
+  })
+
+  it('still asks, and covers the case, when the live lesson cannot be checked', async () => {
+    serve([])
+    server.use(http.get(`${ORIGIN}/api/teacher/classes`, () => HttpResponse.json({ detail: 'x' }, { status: 500 })))
+    mount()
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Delete class' }))
+    expect(within(screen.getByRole('dialog')).getByText(/If it has a live lesson, that will end too\./)).toBeTruthy()
+  })
+
   it('deletes the class after a confirmation that names it, then returns to the list', async () => {
     serve([])
+    serveList(null)
     let deleted = 0
     server.use(http.delete(`${ORIGIN}/api/teacher/classes/7`, () => {
       deleted += 1

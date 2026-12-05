@@ -108,6 +108,39 @@ describe('RunPage moving', () => {
   })
 })
 
+describe('RunPage when the server never answers a write', () => {
+  const MESSAGE = "Couldn't reach the server. Try again."
+
+  it('a move that never answers is given up after 8 s: the message shows and Next works again', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const world = mount({ delayMs: 60_000 })
+    await until(() => { expect(screen.getByText('Step 2 of 4 · Slide 1 of 2')).toBeTruthy() })
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    await until(() => { expect(posted(world, '/move')).toHaveLength(1) })
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    await act(() => vi.advanceTimersByTimeAsync(7_900))
+    expect(screen.queryByRole('alert')).toBeNull() // still waiting
+    expect(posted(world, '/move')).toHaveLength(1) // and the guard still drops presses
+    await act(() => vi.advanceTimersByTimeAsync(200))
+    await until(() => { expect(screen.getByRole('alert').textContent).toBe(MESSAGE) })
+    world.delayMs = 0
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    await until(() => { expect(posted(world, '/move')).toHaveLength(2) })
+  })
+
+  it('any other write is given up too, and the page is not left busy', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const world = mount({ delayMs: 60_000 })
+    await until(() => { expect(screen.getByText('Step 2 of 4 · Slide 1 of 2')).toBeTruthy() })
+    fireEvent.click(screen.getByRole('button', { name: '5 min' }))
+    await until(() => { expect(screen.getByRole('button', { name: '10 min' })).toBeDisabled() })
+    await act(() => vi.advanceTimersByTimeAsync(8_100))
+    await until(() => { expect(screen.getByRole('alert').textContent).toBe(MESSAGE) })
+    expect(screen.getByRole('button', { name: '10 min' })).toBeEnabled()
+    expect(posted(world, '/timer')).toHaveLength(1)
+  })
+})
+
 describe('RunPage stretches', () => {
   it('opens a stretch from the picked first and last steps (1-based labels, 0-based values)', async () => {
     const world = mount()
@@ -140,6 +173,27 @@ describe('RunPage stretches', () => {
     await user.click(screen.getByRole('button', { name: 'Bring everyone back' }))
     await until(() => { expect(posted(world, '/stretch/close')).toHaveLength(1) })
     expect(posted(world, '/stretch/close')[0].body).toEqual({ to: 0 })
+  })
+})
+
+describe('RunPage stretch pickers across stretches', () => {
+  it('a bring-back step chosen for one stretch does not carry into the next', async () => {
+    const world = mount()
+    await ready()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Open a stretch' }))
+    await screen.findByText('Students are working through step 2')
+    await user.selectOptions(screen.getByLabelText('Bring them back to'), '0')
+    await user.click(screen.getByRole('button', { name: 'Bring everyone back' }))
+    await until(() => { expect(posted(world, '/stretch/close')[0].body).toEqual({ to: 0 }) })
+    // back to the plain view, on step 1: the open pickers start from where the class is now
+    expect((await screen.findByLabelText('First step') as HTMLSelectElement).value).toBe('0')
+    expect((screen.getByLabelText('Last step') as HTMLSelectElement).value).toBe('0')
+    await user.selectOptions(screen.getByLabelText('First step'), '2')
+    await user.selectOptions(screen.getByLabelText('Last step'), '2')
+    await user.click(screen.getByRole('button', { name: 'Open a stretch' }))
+    await screen.findByText('Students are working through step 3')
+    expect((screen.getByLabelText('Bring them back to') as HTMLSelectElement).value).toBe('3')
   })
 })
 

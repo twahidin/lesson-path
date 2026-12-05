@@ -1,11 +1,15 @@
-import { useRef, useEffect, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, ApiError } from '../../lib/api'
 import type { ClassSummary } from '../../lib/types'
 
-/** "Start with a class": pick one of the teacher's classes and lead this lesson with it. */
-export default function StartPanel({ lessonId }: { lessonId: number }) {
+const SAVE_FIRST = 'Save your steps first'
+
+/** "Start with a class": pick one of the teacher's classes and lead this lesson with it. A run
+ *  uses the saved steps, so while the editor holds unsaved edits starting is refused. */
+export default function StartPanel({ lessonId, unsaved }: { lessonId: number; unsaved: boolean }) {
   const navigate = useNavigate()
+  const hintId = useId()
   const [open, setOpen] = useState(false)
   const [classes, setClasses] = useState<ClassSummary[] | null>(null)
   const [cid, setCid] = useState('')
@@ -41,7 +45,15 @@ export default function StartPanel({ lessonId }: { lessonId: number }) {
   }
 
   if (!open) {
-    return <button type="button" className="btn btn-primary" onClick={() => void show()}>Start with a class</button>
+    return (
+      <div className="row">
+        <button type="button" className="btn btn-primary" disabled={unsaved}
+          aria-describedby={unsaved ? hintId : undefined} onClick={() => void show()}>
+          Start with a class
+        </button>
+        {unsaved && <span id={hintId} className="muted">{SAVE_FIRST}</span>}
+      </div>
+    )
   }
   return (
     <section className="card row" aria-label="Start with a class">
@@ -54,9 +66,11 @@ export default function StartPanel({ lessonId }: { lessonId: number }) {
               {classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
             </select>
           </label>
-          <button type="button" className="btn btn-primary" disabled={busy || cid === ''} onClick={() => void start()}>
+          <button type="button" className="btn btn-primary" disabled={busy || cid === '' || unsaved}
+            aria-describedby={unsaved ? hintId : undefined} onClick={() => void start()}>
             Start lesson
           </button>
+          {unsaved && <span id={hintId} className="muted">{SAVE_FIRST}</span>}
         </>
       )}
       {error && <p role="alert" className="error basis-full">{error}</p>}

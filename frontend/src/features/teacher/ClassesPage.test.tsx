@@ -43,6 +43,18 @@ describe('ClassesPage', () => {
     expect(screen.queryByText(/Couldn't create/)).toBeNull()
   })
 
+  it('says a class name is 1 to 60 characters when the server refuses one', async () => {
+    server.use(
+      http.get(`${ORIGIN}/api/teacher/classes`, () => HttpResponse.json([])),
+      http.post(`${ORIGIN}/api/teacher/classes`, () => HttpResponse.json({ detail: [] }, { status: 422 })),
+    )
+    mount()
+    const user = userEvent.setup()
+    await user.type(await screen.findByLabelText('Class name'), '3A')
+    await user.click(screen.getByRole('button', { name: 'Create class' }))
+    expect((await screen.findByRole('alert')).textContent).toBe('A class name is 1 to 60 characters.')
+  })
+
   it('links a class with a live lesson to its console, and others to nothing', async () => {
     server.use(http.get(`${ORIGIN}/api/teacher/classes`, () => HttpResponse.json([
       { id: 1, name: '3A', code: 'AAAAAA', student_count: 1, live_run_id: 5 },

@@ -36,9 +36,9 @@ describe('Dashboard', () => {
     const rows = screen.getAllByRole('row')
     expect(rows).toHaveLength(1 + 5)
     expect(within(row('Aisha')).getByText('online')).toBeInTheDocument()
-    expect(within(row('Aisha')).getByText('Intro', { selector: '.dash-where' })).toBeInTheDocument()
+    expect(within(row('Aisha')).getByText('Step 1 · Intro', { selector: '.dash-where' })).toBeInTheDocument()
     expect(within(row('Bo')).getByText('offline')).toBeInTheDocument()
-    expect(within(row('Bo')).getByText('Explore', { selector: '.dash-where' })).toBeInTheDocument()
+    expect(within(row('Bo')).getByText('Step 2 · Explore', { selector: '.dash-where' })).toBeInTheDocument()
     expect(within(row('Cy')).getByText('Not joined')).toBeInTheDocument()
     expect(within(row('Di')).getByText('Done')).toBeInTheDocument()
   })
@@ -49,9 +49,23 @@ describe('Dashboard', () => {
     expect(within(head).getByText('4 of 5 viewed')).toBeInTheDocument()
     expect(screen.getByRole('columnheader', { name: /Explore/ })).toHaveTextContent('3 of 5 viewed')
     const cells = within(row('Aisha')).getAllByRole('cell')
-    expect(cells.map((c) => c.textContent)).toEqual(['Aisha online', 'Intro', 'Opened', '—'])
+    expect(cells.map((c) => c.textContent)).toEqual(['Aisha online', 'Step 1 · Intro', 'Opened', '—'])
     expect(within(row('Bo')).getAllByRole('cell').slice(2).map((c) => c.textContent)).toEqual(['Opened', 'Opened'])
     expect(within(row('Cy')).getAllByRole('cell').slice(2).map((c) => c.textContent)).toEqual(['—', '—'])
+  })
+
+  it('names a step with no title by its number, and puts the number before a title', () => {
+    render(<Dashboard dashboard={data({
+      steps: [
+        { id: 11, position: 0, type: 'slides', title: '', summary: { viewed: 4, of: 5 } },
+        { id: 12, position: 1, type: 'slides', title: 'Explore', summary: { viewed: 3, of: 5 } },
+      ],
+    })} />)
+    expect(within(row('Aisha')).getByText('Step 1', { selector: '.dash-where' })).toBeInTheDocument()
+    expect(within(row('Bo')).getByText('Step 2 · Explore', { selector: '.dash-where' })).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: /^Step 1/ })).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: /^Step 2 · Explore/ })).toBeInTheDocument()
+    expect(screen.queryByText(/Untitled/)).toBeNull()
   })
 
   it('flags only stuck students with the word Stuck', () => {

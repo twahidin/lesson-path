@@ -7,10 +7,15 @@ function summaryText(summary: Record<string, unknown>): string {
   return typeof viewed === 'number' && typeof of === 'number' ? `${viewed} of ${of} viewed` : ''
 }
 
+/** "Step 3 · Title", or "Step 3" for a step with no title (titles are optional). `position` is
+ *  the step's 0-based position. */
+const stepLabel = (position: number, title: string | undefined) =>
+  title ? `Step ${position + 1} · ${title}` : `Step ${position + 1}`
+
 function where(s: DashboardStudent, titles: Map<number, string>): string {
   if (s.done) return 'Done'
   if (s.view_step === null) return 'Not joined'
-  return titles.get(s.view_step) || 'Untitled'
+  return stepLabel(s.view_step, titles.get(s.view_step))
 }
 
 /** Who is in the class, who is online and where each student is, one row per student and one
@@ -32,7 +37,7 @@ export default function Dashboard({ dashboard }: { dashboard: DashboardData }) {
                 <th scope="col">Now on</th>
                 {dashboard.steps.map((st) => (
                   <th scope="col" key={st.id}>
-                    <span className="dash-step">{st.title || 'Untitled'}</span>
+                    <span className="dash-step">{stepLabel(st.position, st.title)}</span>
                     <span className="dash-summary">{summaryText(st.summary)}</span>
                   </th>
                 ))}

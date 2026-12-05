@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import ConfirmDialog from '../../components/ConfirmDialog'
-import { api, ApiError, BASE } from '../../lib/api'
+import { api, BASE, failureMessage } from '../../lib/api'
 import { useRunPoll } from '../../lib/runPoll'
 import type { RunSnapshot } from '../../lib/types'
 import '../../styles/console.css'
@@ -10,8 +10,6 @@ import Dashboard from './Dashboard'
 import StretchPanel from './StretchPanel'
 import TimerPanel from './TimerPanel'
 import { useRunMove } from './useRunMove'
-
-const FAILED = "Couldn't do that. Try again."
 
 /** The teacher's console for one live lesson: position, speaker notes, stretches, the timer,
  *  and ending it. Writes answer the new snapshot, which is applied at once; the poll keeps
@@ -51,7 +49,7 @@ export default function RunPage() {
       if (alive.current) apply({ run: res.run })
       return true
     } catch (e) {
-      if (alive.current) setError(e instanceof ApiError ? e.message : FAILED)
+      if (alive.current) setError(failureMessage(e))
       return false
     } finally {
       if (alive.current) setBusy(false)
@@ -136,6 +134,9 @@ export default function RunPage() {
             </section>
           </div>
           <StretchPanel
+            // a new stretch state starts the pickers afresh: nothing chosen for the last stretch
+            // may carry into the next one
+            key={run.stretch ? `${run.stretch.first}-${run.stretch.last}` : 'none'}
             run={run}
             busy={busy}
             onOpen={(first, last) => void write(() => api.teacher.runs.openStretch(rid, first, last))}

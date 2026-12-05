@@ -346,4 +346,71 @@ describe('LessonEditor steps', () => {
     window.dispatchEvent(e)
     expect(e.defaultPrevented).toBe(false)
   })
+
+  it('shows the server\'s reason when saving is refused with a 409', async () => {
+    server.use(
+      http.get(URL7, () => HttpResponse.json(lessonDetail)),
+      http.put(`${URL7}/steps`, () => HttpResponse.json(
+        { detail: 'End the live lesson before changing its steps' }, { status: 409 })),
+    )
+    mount()
+    const user = userEvent.setup()
+    await user.type(await screen.findByLabelText('Step 1 title'), '!')
+    await user.click(screen.getByRole('button', { name: 'Save steps' }))
+    expect(await screen.findByText('End the live lesson before changing its steps')).toBeTruthy()
+    expect(screen.queryByText("Couldn't save the steps. Try again.")).toBeNull()
+  })
+
+  it('shows a plain-string 422 in the server\'s words, and anything else generically', async () => {
+    let status = 422
+    server.use(
+      http.get(URL7, () => HttpResponse.json(lessonDetail)),
+      http.put(`${URL7}/steps`, () => status === 422
+        ? HttpResponse.json({ detail: 'A lesson has at most 50 steps' }, { status })
+        : HttpResponse.json({ detail: 'boom' }, { status })),
+    )
+    mount()
+    const user = userEvent.setup()
+    await user.type(await screen.findByLabelText('Step 1 title'), '!')
+    await user.click(screen.getByRole('button', { name: 'Save steps' }))
+    expect(await screen.findByText('A lesson has at most 50 steps')).toBeTruthy()
+    status = 500
+    await user.click(screen.getByRole('button', { name: 'Save steps' }))
+    expect(await screen.findByText("Couldn't save the steps. Try again.")).toBeTruthy()
+  })
+
+  it('does not start a lesson while there are unsaved step edits', async () => {
+    serve(lessonDetail)
+    mount()
+    const user = userEvent.setup()
+    const start = await screen.findByRole('button', { name: 'Start with a class' })
+    expect(start).toBeEnabled()
+    expect(screen.queryByText('Save your steps first')).toBeNull()
+    await user.type(screen.getByLabelText('Step 1 title'), '!')
+    expect(start).toBeDisabled()
+    expect(screen.getByText('Save your steps first')).toBeTruthy()
+    expect(start).toHaveAccessibleDescription('Save your steps first')
+  })
+
+  it('an open start panel cannot start the lesson once a step is edited, and can after Save', async () => {
+    server.use(
+      http.get(URL7, () => HttpResponse.json(lessonDetail)),
+      http.get(`${ORIGIN}/api/teacher/classes`, () => HttpResponse.json(
+        [{ id: 1, name: '3A', code: 'AAAAAA', student_count: 2, live_run_id: null }])),
+      http.put(`${URL7}/steps`, () => HttpResponse.json({
+        steps: [{ ...lessonDetail.steps[0], title: 'Intro!' }], problems: [] })),
+    )
+    mount()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Start with a class' }))
+    await screen.findByLabelText('Class')
+    expect(screen.getByRole('button', { name: 'Start lesson' })).toBeEnabled()
+    await user.type(screen.getByLabelText('Step 1 title'), '!')
+    expect(screen.getByRole('button', { name: 'Start lesson' })).toBeDisabled()
+    expect(screen.getByText('Save your steps first')).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Save steps' }))
+    await screen.findByText('Saved.')
+    expect(screen.getByRole('button', { name: 'Start lesson' })).toBeEnabled()
+    expect(screen.queryByText('Save your steps first')).toBeNull()
+  })
 })

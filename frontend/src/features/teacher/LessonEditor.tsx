@@ -14,7 +14,8 @@ const toInput = ({ id, type, title, settings }: DraftStep) => ({ ...(id === unde
 const fingerprint = (steps: DraftStep[]) => JSON.stringify(steps.map(toInput))
 
 /** One lesson: its PowerPoint and its ordered steps. Edits to the steps stay in this component
- *  until Save (no autosave); leaving with unsaved edits asks first. */
+ *  until Save (no autosave); closing the tab with unsaved edits asks first, and a lesson cannot be started
+ *  from steps that are not saved. */
 export default function LessonEditor() {
   const lid = Number(useParams().lid)
   const [lesson, setLesson] = useState<LessonDetail | null>(null)
@@ -139,6 +140,8 @@ export default function LessonEditor() {
       const d = err instanceof ApiError ? err.detail : null
       if (err instanceof ApiError && err.status === 422 && d !== null && typeof d === 'object' && 'step' in d && 'message' in d) {
         setStepError({ index: Number(d.step), message: String(d.message) })
+      } else if (err instanceof ApiError && (err.status === 409 || err.status === 422) && typeof d === 'string') {
+        setSaveError(d) // the server's own reason, such as "End the live lesson before changing its steps"
       } else {
         setSaveError("Couldn't save the steps. Try again.")
       }
@@ -155,7 +158,7 @@ export default function LessonEditor() {
         <h1>{lesson.title}</h1>
         <Link to="/teacher/lessons">All lessons</Link>
       </div>
-      <StartPanel lessonId={lid} />
+      <StartPanel lessonId={lid} unsaved={dirty} />
       <DeckPanel deck={lesson.deck} busy={uploading} error={deckError} onUpload={upload} />
       <StepsEditor
         steps={draft}

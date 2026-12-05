@@ -33,7 +33,7 @@ export default function ClassesPage() {
     } catch (err) {
       if (alive.current) {
         setError(err instanceof ApiError && err.status === 422
-          ? 'A class name is 1 to 40 characters.'
+          ? 'A class name is 1 to 60 characters.'
           : "Couldn't create the class. Try again.")
         setBusy(false)
       }

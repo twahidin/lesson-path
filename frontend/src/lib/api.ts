@@ -28,6 +28,18 @@ function detailText(d: unknown): string {
   return 'request failed'
 }
 
+/** What a write that never reached the server (a timeout, a dropped connection) says. */
+export const NETWORK_MESSAGE = "Couldn't reach the server. Try again."
+
+/** Writes (and any request that carries no signal of its own) give up after this long. */
+export const REQUEST_TIMEOUT_MS = 8000
+
+/** The words for a failed write: the server's own reason when it answered, else
+ *  NETWORK_MESSAGE. */
+export function failureMessage(e: unknown): string {
+  return e instanceof ApiError ? e.message : NETWORK_MESSAGE
+}
+
 export async function failure(res: Response): Promise<ApiError> {
   let body: unknown = null
   try { body = await res.json() } catch { /* empty or non-JSON body */ }
@@ -50,7 +62,19 @@ async function send(
     headers.set('Content-Type', 'application/json')
     payload = JSON.stringify(body)
   }
-  const res = await fetch(`${BASE}${path}`, { ...init, method, headers, body: payload })
+  // A request with no signal of its own (every write) is given up after 8 s, so a reply lost on
+  // school Wi-Fi cannot freeze the caller. A poll brings its own signal and keeps it, and an
+  // upload (a large body on a slow link) is left to take as long as it needs.
+  const timer = init.signal || body instanceof FormData ? null : new AbortController()
+  const timeout = timer ? setTimeout(() => timer.abort(), REQUEST_TIMEOUT_MS) : undefined
+  let res: Response
+  try {
+    res = await fetch(`${BASE}${path}`, {
+      ...init, method, headers, body: payload, ...(timer && { signal: timer.signal }),
+    })
+  } finally {
+    clearTimeout(timeout)
+  }
   if (!res.ok) {
     if (res.status === 401) onUnauthorized(scope)
     throw await failure(res)

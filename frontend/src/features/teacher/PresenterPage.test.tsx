@@ -71,6 +71,19 @@ describe('PresenterPage', () => {
     expect(moves(world)).toHaveLength(0)
   })
 
+  it('a move the server never answers says so after 8 s, and the next press goes through', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const { world } = mount({ delayMs: 60_000 })
+    await until(() => { expect(screen.getByAltText('Slide 2')).toBeTruthy() })
+    fireEvent.keyDown(window, { key: 'ArrowRight' })
+    await until(() => { expect(moves(world)).toHaveLength(1) })
+    await act(() => vi.advanceTimersByTimeAsync(8_100))
+    await until(() => { expect(screen.getByRole('status').textContent).toBe("Couldn't reach the server. Try again.") })
+    world.delayMs = 0
+    fireEvent.keyDown(window, { key: 'ArrowRight' })
+    await until(() => { expect(moves(world)).toHaveLength(2) })
+  })
+
   it('shows a refused move for two seconds, then removes it; a new refusal restarts the two seconds', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const { world } = mount()
