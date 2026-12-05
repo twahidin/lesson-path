@@ -52,14 +52,26 @@ export default function LessonEditor() {
 
   // Only the deck changes while converting; the steps being edited are never replaced.
   const converting = lesson?.deck?.status === 'converting'
+  // A chained timeout, not an interval: the next poll is scheduled only after the last one
+  // settles, so a slow answer never stacks requests or lets a stale one overwrite a newer.
   useEffect(() => {
     if (!converting) return
-    const timer = setInterval(() => {
-      api.teacher.lessons.get(lid).then((d) => {
-        if (alive.current) setLesson((cur) => (cur ? { ...cur, deck: d.deck } : cur))
-      }).catch(() => { /* the next tick tries again */ })
-    }, POLL_MS)
-    return () => clearInterval(timer)
+    let stopped = false
+    let timer: ReturnType<typeof setTimeout>
+    const schedule = () => {
+      timer = setTimeout(async () => {
+        let again = true
+        try {
+          const d = await api.teacher.lessons.get(lid)
+          if (stopped || !alive.current) return
+          setLesson((cur) => (cur ? { ...cur, deck: d.deck } : cur))
+          again = d.deck?.status === 'converting'
+        } catch { /* the next tick tries again */ }
+        if (again && !stopped) schedule()
+      }, POLL_MS)
+    }
+    schedule()
+    return () => { stopped = true; clearTimeout(timer) }
   }, [converting, lid])
 
   const dirty = fingerprint(draft) !== saved

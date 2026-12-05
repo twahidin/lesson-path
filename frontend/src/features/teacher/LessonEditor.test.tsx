@@ -23,6 +23,18 @@ const pptx = () => new File(['x'], 'deck.pptx')
 
 afterEach(() => { vi.useRealTimers() })
 
+// Under fake timers testing-library's findBy* would wait on the faked setTimeout and hang, so
+// these tests wait on the real one, captured before any fake is installed.
+const realSetTimeout = globalThis.setTimeout
+const until = async (check: () => void) => {
+  for (let i = 0; ; i += 1) {
+    try { check(); return } catch (e) { if (i > 100) throw e }
+    await act(async () => { await new Promise((r) => realSetTimeout(r, 10)) })
+  }
+}
+const seen = (text: string) => until(() => { expect(screen.getByText(text)).toBeTruthy() })
+const seenAlt = (alt: string) => until(() => { expect(screen.getByAltText(alt)).toBeTruthy() })
+
 describe('LessonEditor deck panel', () => {
   it('always shows the animation and video line, with or without a deck', async () => {
     serve(withDeck(null))
@@ -31,7 +43,7 @@ describe('LessonEditor deck panel', () => {
   })
 
   it('shows Converting until the polled deck is ready, then thumbnails and notes', async () => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     let gets = 0
     server.use(
       http.get(URL7, () => {
@@ -41,14 +53,14 @@ describe('LessonEditor deck panel', () => {
       }),
     )
     mount()
-    await screen.findByLabelText('Upload PowerPoint')
+    await until(() => { expect(screen.getByLabelText('Upload PowerPoint')).toBeTruthy() })
     // first load: converting already (gets === 1)
-    expect(await screen.findByText('Converting…')).toBeTruthy()
+    await seen('Converting…')
     expect(screen.queryByAltText('Slide 1')).toBeNull()
     await act(() => vi.advanceTimersByTimeAsync(2000))
     expect(screen.getByText('Converting…')).toBeTruthy() // second answer still converting
     await act(() => vi.advanceTimersByTimeAsync(2000))
-    expect(await screen.findByAltText('Slide 1')).toBeTruthy()
+    await seenAlt('Slide 1')
     expect(screen.queryByText('Converting…')).toBeNull()
     expect(screen.getByText('Say hello')).toBeTruthy()
     expect(screen.getByText('Define the word')).toBeTruthy()
@@ -56,7 +68,7 @@ describe('LessonEditor deck panel', () => {
   })
 
   it('stops polling once the deck is no longer converting, and on unmount', async () => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     let gets = 0
     server.use(http.get(URL7, () => {
       gets += 1
@@ -64,9 +76,9 @@ describe('LessonEditor deck panel', () => {
         ? withDeck({ status: 'converting', error: null, slide_count: 0, slides: [] }) : lessonDetail)
     }))
     const { unmount } = mount()
-    await screen.findByText('Converting…')
+    await seen('Converting…')
     await act(() => vi.advanceTimersByTimeAsync(2000))
-    await screen.findByAltText('Slide 1')
+    await seenAlt('Slide 1')
     const after = gets
     await act(() => vi.advanceTimersByTimeAsync(10000))
     expect(gets).toBe(after)
@@ -79,11 +91,44 @@ describe('LessonEditor deck panel', () => {
     }))
     unmount()
     const second = mount()
-    await screen.findByText('Converting…')
+    await seen('Converting…')
     const before = gets
     second.unmount()
     await act(() => vi.advanceTimersByTimeAsync(10000))
     expect(gets).toBe(before)
+  })
+
+  it('never has two polls in flight, and stops once the deck is ready', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const converting = withDeck({ status: 'converting', error: null, slide_count: 0, slides: [] })
+    let calls = 0
+    let inFlight = 0
+    let maxInFlight = 0
+    let release: (d: LessonDetail) => void = () => {}
+    server.use(http.get(URL7, async () => {
+      calls += 1
+      if (calls === 1) return HttpResponse.json(converting)
+      inFlight += 1
+      maxInFlight = Math.max(maxInFlight, inFlight)
+      const d = await new Promise<LessonDetail>((r) => { release = r })
+      inFlight -= 1
+      return HttpResponse.json(d)
+    }))
+    mount()
+    await seen('Converting…')
+    await act(() => vi.advanceTimersByTimeAsync(2000))
+    expect(calls).toBe(2)
+    // the second poll is slower than the interval: nothing else may start meanwhile
+    await act(() => vi.advanceTimersByTimeAsync(7000))
+    expect(calls).toBe(2)
+    await act(async () => { release(converting); await vi.advanceTimersByTimeAsync(0) })
+    await act(() => vi.advanceTimersByTimeAsync(2000))
+    expect(calls).toBe(3)
+    await act(async () => { release(lessonDetail); await vi.advanceTimersByTimeAsync(0) })
+    await seenAlt('Slide 1')
+    await act(() => vi.advanceTimersByTimeAsync(10000))
+    expect(calls).toBe(3)
+    expect(maxInFlight).toBe(1)
   })
 
   it('shows a failed deck error beside the upload button', async () => {
@@ -157,6 +202,23 @@ describe('LessonEditor deck panel', () => {
 })
 
 describe('LessonEditor steps', () => {
+  it('gives every control of every step its own accessible name', async () => {
+    const three: LessonDetail = {
+      ...lessonDetail,
+      steps: [1, 2, 3].map((n) => ({
+        id: 20 + n, position: n, type: 'slides', title: `S${n}`, settings: { first: n, last: n },
+      })),
+    }
+    serve(three)
+    mount()
+    expect(await screen.findByRole('button', { name: 'Remove step 2' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Move step 2 up' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Move step 2 down' })).toBeTruthy()
+    expect((screen.getByLabelText('Step 3 title') as HTMLInputElement).value).toBe('S3')
+    expect((screen.getByLabelText('Step 3 first slide') as HTMLInputElement).value).toBe('3')
+    expect(screen.getByLabelText('Step 2 last slide')).toBeTruthy()
+  })
+
   it('adds a slides step and saves the whole list', async () => {
     let body: unknown = null
     server.use(
@@ -170,9 +232,9 @@ describe('LessonEditor steps', () => {
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'Add slides step' }))
     // default: first 1, last = the slide count
-    expect((screen.getByLabelText('First slide') as HTMLInputElement).value).toBe('1')
-    expect((screen.getByLabelText('Last slide') as HTMLInputElement).value).toBe('3')
-    await user.type(screen.getByLabelText('Step title'), 'Warm-up')
+    expect((screen.getByLabelText('Step 1 first slide') as HTMLInputElement).value).toBe('1')
+    expect((screen.getByLabelText('Step 1 last slide') as HTMLInputElement).value).toBe('3')
+    await user.type(screen.getByLabelText('Step 1 title'), 'Warm-up')
     await user.click(screen.getByRole('button', { name: 'Save steps' }))
     await waitFor(() => expect(body).toEqual({
       steps: [{ type: 'slides', title: 'Warm-up', settings: { first: 1, last: 3 } }],
@@ -183,10 +245,10 @@ describe('LessonEditor steps', () => {
     serve(lessonDetail)
     mount()
     const user = userEvent.setup()
-    await screen.findByLabelText('Step title')
+    await screen.findByLabelText('Step 1 title')
     expect(screen.getByAltText('First slide: slide 1').getAttribute('src')).toBe(`${ORIGIN}/api/files/thumb1`)
     expect(screen.getByAltText('Last slide: slide 2').getAttribute('src')).toBe(`${ORIGIN}/api/files/thumb2`)
-    const last = screen.getByLabelText('Last slide')
+    const last = screen.getByLabelText('Step 1 last slide')
     await user.clear(last)
     await user.type(last, '3')
     expect(screen.getByAltText('Last slide: slide 3').getAttribute('src')).toBe(`${ORIGIN}/api/files/thumb3`)
@@ -214,10 +276,10 @@ describe('LessonEditor steps', () => {
     await screen.findByDisplayValue('One')
     const items = () => screen.getAllByRole('listitem').filter((li) => li.dataset.step !== undefined)
     // Up on the first and Down on the last are disabled
-    expect((within(items()[0]).getByRole('button', { name: 'Move up' }) as HTMLButtonElement).disabled).toBe(true)
-    expect((within(items()[2]).getByRole('button', { name: 'Move down' }) as HTMLButtonElement).disabled).toBe(true)
-    await user.click(within(items()[1]).getByRole('button', { name: 'Move up' }))
-    await user.click(within(items()[2]).getByRole('button', { name: 'Remove step' }))
+    expect((within(items()[0]).getByRole('button', { name: /^Move step \d up$/ }) as HTMLButtonElement).disabled).toBe(true)
+    expect((within(items()[2]).getByRole('button', { name: /^Move step \d down$/ }) as HTMLButtonElement).disabled).toBe(true)
+    await user.click(within(items()[1]).getByRole('button', { name: /^Move step \d up$/ }))
+    await user.click(within(items()[2]).getByRole('button', { name: /^Remove step \d$/ }))
     await user.click(screen.getByRole('button', { name: 'Save steps' }))
     await waitFor(() => expect(body).not.toBeNull())
     expect(body!.steps.map((s) => [s.id, s.title])).toEqual([[12, 'Two'], [11, 'One']])
@@ -250,7 +312,7 @@ describe('LessonEditor steps', () => {
     mount()
     const band = await screen.findByRole('status')
     expect(band.textContent).toContain('Step 1 points past the end of the deck.')
-    const firstStep = screen.getByLabelText('Step title')
+    const firstStep = screen.getByLabelText('Step 1 title')
     expect(band.compareDocumentPosition(firstStep) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
@@ -258,14 +320,14 @@ describe('LessonEditor steps', () => {
     serve(lessonDetail)
     mount()
     const user = userEvent.setup()
-    await screen.findByLabelText('Step title')
+    await screen.findByLabelText('Step 1 title')
     const leave = () => {
       const e = new Event('beforeunload', { cancelable: true })
       window.dispatchEvent(e)
       return e.defaultPrevented
     }
     expect(leave()).toBe(false)
-    await user.type(screen.getByLabelText('Step title'), '!')
+    await user.type(screen.getByLabelText('Step 1 title'), '!')
     expect(leave()).toBe(true)
   })
 
@@ -277,7 +339,7 @@ describe('LessonEditor steps', () => {
     )
     mount()
     const user = userEvent.setup()
-    await user.type(await screen.findByLabelText('Step title'), '!')
+    await user.type(await screen.findByLabelText('Step 1 title'), '!')
     await user.click(screen.getByRole('button', { name: 'Save steps' }))
     await screen.findByText('Saved.')
     const e = new Event('beforeunload', { cancelable: true })

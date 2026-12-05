@@ -16,6 +16,8 @@ export interface StudentViewProps {
 
 /** The step's settings form in the lesson editor. */
 export interface SettingsEditorProps {
+  /** The step's 1-based place in the lesson: every control's accessible name carries it. */
+  stepNumber: number
   settings: unknown
   onChange(next: unknown): void
   deck: DeckView | null

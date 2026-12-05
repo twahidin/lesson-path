@@ -54,7 +54,7 @@ export default function StepsEditor(p: Props) {
                 <span className="step-num">{i + 1}</span>
                 <span className="muted">{mod?.label ?? s.type}</span>
                 <label className="field grow">
-                  Step title
+                  Step {i + 1} title
                   <input
                     className="input"
                     autoComplete="off"
@@ -62,12 +62,18 @@ export default function StepsEditor(p: Props) {
                     onChange={(e) => patch(i, { title: e.target.value })}
                   />
                 </label>
-                <button type="button" className="btn btn-small" disabled={i === 0} onClick={() => move(i, -1)}>
+                <button
+                  type="button"
+                  className="btn btn-small"
+                  aria-label={`Move step ${i + 1} up`}
+                  disabled={i === 0}
+                  onClick={() => move(i, -1)}>
                   Move up
                 </button>
                 <button
                   type="button"
                   className="btn btn-small"
+                  aria-label={`Move step ${i + 1} down`}
                   disabled={i === p.steps.length - 1}
                   onClick={() => move(i, 1)}
                 >
@@ -76,13 +82,14 @@ export default function StepsEditor(p: Props) {
                 <button
                   type="button"
                   className="btn btn-small"
+                  aria-label={`Remove step ${i + 1}`}
                   onClick={() => p.onChange(p.steps.filter((_, j) => j !== i))}
                 >
                   Remove step
                 </button>
               </div>
               {mod
-                ? <mod.SettingsEditor settings={s.settings} deck={p.deck} onChange={(settings) => patch(i, { settings })} />
+                ? <mod.SettingsEditor stepNumber={i + 1} settings={s.settings} deck={p.deck} onChange={(settings) => patch(i, { settings })} />
                 : <p className="muted">This step type is not available here.</p>}
               {p.stepError?.index === i && <p role="alert" className="error">{p.stepError.message}</p>}
             </li>
