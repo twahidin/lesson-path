@@ -18,6 +18,7 @@ from app.api.teacher import accounts as teacher_accounts
 from app.api.teacher import auth as teacher_auth
 from app.api.teacher import classes as teacher_classes
 from app.api.teacher import lessons as teacher_lessons
+from app.api.teacher import runs as teacher_runs
 from app.config import settings
 from app.core.errors import Blocked
 from app.services import convert, decks, jobs, teachers
@@ -124,6 +125,7 @@ app.include_router(teacher_auth.router)
 app.include_router(teacher_accounts.router)
 app.include_router(teacher_classes.router)
 app.include_router(teacher_lessons.router)
+app.include_router(teacher_runs.router)
 
 
 @app.get("/api/health")

@@ -1,0 +1,71 @@
+"""A run's snapshot, cached by revision.
+
+Every student device polls once a second, so an unchanged poll must cost one indexed read of
+the revision and nothing else. The snapshot is rebuilt once per revision however many devices
+poll. Writers bump `runs.rev` in their own transaction, so the cache never needs invalidating
+on a write.
+
+The dict returned is shared between callers: read it, never mutate it. It holds no speaker
+notes: those are teacher-only (`GET /api/teacher/runs/{id}/notes`).
+"""
+
+import sqlite3
+from typing import Any
+
+from app import db
+from app.services import decks, lessons
+
+_cache: dict[int, tuple[int, dict[str, Any]]] = {}
+
+
+def clear_cache() -> None:
+    _cache.clear()
+
+
+def _build(conn: sqlite3.Connection, run_id: int) -> dict[str, Any]:
+    r = conn.execute(
+        "SELECT r.*, l.title FROM runs r JOIN lessons l ON l.id = r.lesson_id WHERE r.id = ?",
+        (run_id,),
+    ).fetchone()
+    deck = decks.view(r["lesson_id"])
+    return {
+        "id": r["id"],
+        "rev": r["rev"],
+        "status": r["status"],
+        "title": r["title"],
+        "current_step": r["current_step"],
+        "current_slide": r["current_slide"],
+        "stretch": (
+            None
+            if r["stretch_first"] is None
+            else {"first": r["stretch_first"], "last": r["stretch_last"]}
+        ),
+        "timer": (
+            None
+            if r["timer_ends_at"] is None
+            else {"ends_at": r["timer_ends_at"], "label": r["timer_label"]}
+        ),
+        "steps": lessons.steps(r["lesson_id"]),
+        "slides": [{"image": s["image"], "thumb": s["thumb"]} for s in deck["slides"]]
+        if deck
+        else [],
+    }
+
+
+def run(run_id: int) -> dict[str, Any]:
+    """The run's snapshot. LookupError when it does not exist."""
+    conn = db.connect()
+    try:
+        row = conn.execute("SELECT rev FROM runs WHERE id = ?", (run_id,)).fetchone()
+        if row is None:
+            _cache.pop(run_id, None)
+            raise LookupError(f"run {run_id} does not exist")
+        hit = _cache.get(run_id)
+        if hit is not None and hit[0] == row["rev"]:
+            return hit[1]
+        built = _build(conn, run_id)
+        # keyed by the revision the build itself read, which a concurrent write may have moved on
+        _cache[run_id] = (built["rev"], built)
+        return built
+    finally:
+        conn.close()

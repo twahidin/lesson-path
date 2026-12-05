@@ -1,0 +1,133 @@
+"""A teacher's runs: start a lesson with a class, lead it, end it. Every id is checked against
+the caller; not theirs is 404. Each write answers the new snapshot so the console applies it at
+once; speaker notes travel separately, read once."""
+
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+
+from app.api.deps import get_teacher
+from app.services import decks, runs, snapshot, timers
+
+router = APIRouter(prefix="/api/teacher/runs", tags=["teacher"])
+
+Teacher = Annotated[int, Depends(get_teacher)]
+
+
+class StartIn(BaseModel):
+    lesson_id: int
+    class_id: int
+
+
+class MoveIn(BaseModel):
+    direction: Literal["next", "back"]
+    expected_step: int
+    expected_slide: int
+
+
+class GotoIn(BaseModel):
+    step: int
+    slide: int | None = None
+
+
+class StretchIn(BaseModel):
+    first: int
+    last: int
+
+
+class CloseIn(BaseModel):
+    to: int | None = None
+
+
+class SecondsIn(BaseModel):
+    seconds: int
+
+
+def _owned(tid: int, rid: int) -> Any:
+    try:
+        return runs.get_owned(tid, rid)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="run not found") from None
+
+
+def _answer(rid: int) -> dict[str, Any]:
+    return {"run": snapshot.run(rid)}
+
+
+def _write(tid: int, rid: int, action: Any) -> dict[str, Any]:
+    """Check ownership, run `action` (Blocked answers 409 via the app handler), answer the
+    snapshot."""
+    _owned(tid, rid)
+    try:
+        action()
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from None
+    return _answer(rid)
+
+
+@router.post("", status_code=201)
+def start(body: StartIn, tid: Teacher) -> dict[str, int]:
+    try:
+        return {"id": runs.start(tid, body.lesson_id, body.class_id)}
+    except LookupError:
+        raise HTTPException(status_code=404, detail="lesson or class not found") from None
+
+
+@router.get("")
+def list_runs(tid: Teacher, live: int = 0) -> list[dict[str, Any]]:
+    return runs.list_for(tid, live_only=bool(live))
+
+
+@router.get("/{rid}/notes")
+def notes(rid: int, tid: Teacher) -> list[dict[str, Any]]:
+    row = _owned(tid, rid)
+    deck = decks.view(row["lesson_id"])
+    return [{"position": s["position"], "notes": s["notes"]} for s in deck["slides"]] if deck else []
+
+
+@router.post("/{rid}/move")
+def move(rid: int, body: MoveIn, tid: Teacher) -> dict[str, Any]:
+    return _write(
+        tid, rid, lambda: runs.move(rid, body.direction, (body.expected_step, body.expected_slide))
+    )
+
+
+@router.post("/{rid}/goto")
+def goto(rid: int, body: GotoIn, tid: Teacher) -> dict[str, Any]:
+    return _write(tid, rid, lambda: runs.go_to(rid, body.step, body.slide))
+
+
+@router.post("/{rid}/stretch")
+def open_stretch(rid: int, body: StretchIn, tid: Teacher) -> dict[str, Any]:
+    return _write(tid, rid, lambda: runs.open_stretch(rid, body.first, body.last))
+
+
+@router.post("/{rid}/stretch/close")
+def close_stretch(rid: int, body: CloseIn, tid: Teacher) -> dict[str, Any]:
+    return _write(tid, rid, lambda: runs.close_stretch(rid, body.to))
+
+
+@router.post("/{rid}/timer")
+def set_timer(rid: int, body: SecondsIn, tid: Teacher) -> dict[str, Any]:
+    return _write(tid, rid, lambda: timers.set_for_run(rid, body.seconds))
+
+
+@router.post("/{rid}/timer/extend")
+def extend_timer(rid: int, body: SecondsIn, tid: Teacher) -> dict[str, Any]:
+    return _write(tid, rid, lambda: timers.extend(rid, body.seconds))
+
+
+@router.delete("/{rid}/timer")
+def clear_timer(rid: int, tid: Teacher) -> dict[str, Any]:
+    return _write(tid, rid, lambda: timers.clear(rid))
+
+
+@router.post("/{rid}/end")
+def end(rid: int, tid: Teacher) -> dict[str, Any]:
+    return _write(tid, rid, lambda: runs.end(rid))
+
+
+@router.post("/{rid}/reopen")
+def reopen(rid: int, tid: Teacher) -> dict[str, Any]:
+    return _write(tid, rid, lambda: runs.reopen(rid))

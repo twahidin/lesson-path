@@ -26,6 +26,10 @@ def begin(teacher_id: int, lesson_id: int, source: Path) -> int:
     lessons.get_owned(teacher_id, lesson_id)
     sha = files.put(Path(source).read_bytes(), PPTX_MIME)  # disk work, outside any transaction
     with db.transaction() as conn:
+        if conn.execute(
+            "SELECT 1 FROM runs WHERE lesson_id = ? AND status = 'live'", (lesson_id,)
+        ).fetchone():
+            raise Blocked("End the live lesson before changing its slides")
         prev = conn.execute(
             "SELECT id, source_sha, status, error FROM decks WHERE lesson_id = ?", (lesson_id,)
         ).fetchone()

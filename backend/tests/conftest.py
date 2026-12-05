@@ -7,7 +7,7 @@ from app import db
 from app.config import settings
 from app.core import security
 from app.main import app
-from app.services import jobs, teachers
+from app.services import jobs, snapshot, teachers
 from fakes import InlineExecutor
 
 
@@ -33,8 +33,10 @@ def _db(tmp_path, monkeypatch):
         db.migrate(c)
     finally:
         c.close()
+    snapshot.clear_cache()
     yield
     db.set_clock(None)
+    snapshot.clear_cache()
 
 
 @pytest.fixture(autouse=True)
@@ -100,3 +102,27 @@ def fake_convert():
     convert.set_converter(convert.fake_converter)
     yield
     convert.set_converter(None)
+
+
+@pytest.fixture
+def world(tmp_path, fake_convert):
+    """A teacher `t1` with a lesson of a ready 5-slide deck and steps [slides 1-3, slides 4-5],
+    a class `3A`, and a live run of the lesson with that class. Positions: step 0 is deck
+    indices 0..2, step 1 is 3..4."""
+    from types import SimpleNamespace
+
+    from app.services import classes, decks, lessons, runs
+    from fixtures import make_pptx
+
+    tid = teachers.create("t1", "pw")
+    lid = lessons.create(tid, "Cells")
+    p = tmp_path / "deck.pptx"
+    make_pptx.build(p, [(f"T{i}", f"note {i}") for i in range(1, 6)])
+    decks.begin(tid, lid, p)
+    lessons.replace_steps(tid, lid, [
+        {"type": "slides", "title": "A", "settings": {"first": 1, "last": 3}},
+        {"type": "slides", "title": "B", "settings": {"first": 4, "last": 5}},
+    ])
+    cid = classes.create(tid, "3A")
+    rid = runs.start(tid, lid, cid)
+    return SimpleNamespace(tid=tid, lid=lid, cid=cid, rid=rid, tmp_path=tmp_path)

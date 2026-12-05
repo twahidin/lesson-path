@@ -34,7 +34,9 @@ def list_for(teacher_id: int) -> list[dict[str, Any]]:
     conn = db.connect()
     try:
         rows = conn.execute(
-            "SELECT c.id, c.name, c.code, COUNT(s.id) AS student_count FROM classes c"
+            "SELECT c.id, c.name, c.code, COUNT(s.id) AS student_count,"
+            " (SELECT r.id FROM runs r WHERE r.class_id = c.id AND r.status = 'live')"
+            " AS live_run_id FROM classes c"
             " LEFT JOIN students s ON s.class_id = c.id WHERE c.teacher_id = ?"
             " GROUP BY c.id ORDER BY c.name COLLATE NOCASE, c.id",
             (teacher_id,),

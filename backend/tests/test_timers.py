@@ -1,0 +1,80 @@
+import pytest
+
+from app import db
+from app.services import runs, timers
+
+
+def timer(rid):
+    c = db.connect()
+    try:
+        r = c.execute("SELECT timer_ends_at, timer_label FROM runs WHERE id = ?", (rid,)).fetchone()
+    finally:
+        c.close()
+    return r["timer_ends_at"], r["timer_label"]
+
+
+def test_limits():
+    assert (timers.MIN_SECONDS, timers.MAX_SECONDS) == (10, 7200)
+
+
+def test_set_uses_default_label_and_an_absolute_end(world):
+    db.set_clock(lambda: "2030-01-01T00:00:00Z")
+    ends = timers.set_for_run(world.rid, 300)
+    assert ends == "2030-01-01T00:05:00Z"
+    assert timer(world.rid) == (ends, "Timer")
+    assert timers.set_for_run(world.rid, 10) == "2030-01-01T00:00:10Z"  # replaces
+
+
+@pytest.mark.parametrize("bad", [9, 0, -5, 7201])
+def test_out_of_range_is_value_error(world, bad):
+    with pytest.raises(ValueError):
+        timers.set_for_run(world.rid, bad)
+    with pytest.raises(ValueError):
+        timers.extend(world.rid, bad)
+    assert timer(world.rid) == (None, None)
+
+
+def test_extend_adds_to_the_running_timer(world):
+    db.set_clock(lambda: "2030-01-01T00:00:00Z")
+    first = timers.set_for_run(world.rid, 300)
+    assert first == "2030-01-01T00:05:00Z"
+    assert timers.extend(world.rid, 120) == "2030-01-01T00:07:00Z"
+
+
+def test_extend_with_no_timer_or_an_ended_one_counts_from_now(world):
+    db.set_clock(lambda: "2030-01-01T00:00:00Z")
+    assert timers.extend(world.rid, 120) == "2030-01-01T00:02:00Z"
+    assert timer(world.rid)[1] == "Timer"
+    db.set_clock(lambda: "2030-01-01T01:00:00Z")  # it rang long ago
+    assert timers.extend(world.rid, 120) == "2030-01-01T01:02:00Z"
+
+
+def test_clear(world):
+    timers.set_for_run(world.rid, 60)
+    timers.clear(world.rid)
+    assert timer(world.rid) == (None, None)
+
+
+def test_unknown_run_is_lookup_error():
+    for call in (lambda: timers.set_for_run(999, 60), lambda: timers.extend(999, 60),
+                 lambda: timers.clear(999)):
+        with pytest.raises(LookupError):
+            call()
+
+
+def test_timer_end_locks_nothing(world):
+    db.set_clock(lambda: "2030-01-01T00:00:00Z")
+    timers.set_for_run(world.rid, 10)
+    db.set_clock(lambda: "2030-01-01T00:10:00Z")  # ten minutes after it rang
+    runs.move(world.rid, "next", expected=(0, 0))
+    runs.open_stretch(world.rid, 0, 1)
+    runs.close_stretch(world.rid, None)
+    runs.go_to(world.rid, 0, 0)
+
+
+def test_timer_refused_on_an_ended_run(world):
+    from app.core import errors
+
+    runs.end(world.rid)
+    with pytest.raises(errors.Blocked):
+        timers.set_for_run(world.rid, 60)

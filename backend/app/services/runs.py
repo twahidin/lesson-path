@@ -1,0 +1,274 @@
+"""Runs: one class doing one lesson, led by the teacher. The teacher's moves are the only thing
+that changes where the class is, except inside a stretch, where students pace themselves.
+
+Every write bumps `runs.rev` exactly once, in its own transaction, so the revision-keyed
+snapshot cache never needs invalidating. A refused write (Blocked, ValueError) bumps nothing."""
+
+import sqlite3
+from collections.abc import Mapping
+from typing import Any, Literal
+
+from app import db
+from app.core.errors import Blocked
+from app.services import classes, lessons
+
+ENDED = "This lesson has ended"
+MOVED_ON = "The lesson has already moved on"
+
+
+def _slide_range(step: Mapping[str, Any]) -> tuple[int, int] | None:
+    """The deck indices (inclusive) a slides step shows, else None."""
+    if step["type"] != "slides":
+        return None
+    return step["settings"]["first"] - 1, step["settings"]["last"] - 1
+
+
+def bump(conn: sqlite3.Connection, run_id: int) -> None:
+    """Raise the run's revision by one on the caller's write transaction."""
+    cur = conn.execute("UPDATE runs SET rev = rev + 1 WHERE id = ?", (run_id,))
+    if cur.rowcount == 0:
+        raise LookupError(f"run {run_id} does not exist")
+
+
+def live_row(conn: sqlite3.Connection, run_id: int) -> sqlite3.Row:
+    """The run's row on the caller's write transaction. LookupError when it does not exist,
+    Blocked when it has ended."""
+    row = conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
+    if row is None:
+        raise LookupError(f"run {run_id} does not exist")
+    if row["status"] != "live":
+        raise Blocked(ENDED)
+    return row
+
+
+def start(teacher_id: int, lesson_id: int, class_id: int) -> int:
+    """Begin a run. LookupError when the lesson or the class is not the teacher's."""
+    lessons.get_owned(teacher_id, lesson_id)
+    cls = classes.get_owned(teacher_id, class_id)
+    with db.transaction() as conn:
+        steps = lessons.steps(lesson_id)
+        if not steps:
+            raise Blocked("Add a step first")
+        problems = lessons.problems(lesson_id)
+        if problems:
+            raise Blocked(problems[0])
+        already = Blocked(f"{cls['name']} already has a live lesson")
+        if conn.execute(
+            "SELECT 1 FROM runs WHERE class_id = ? AND status = 'live'", (class_id,)
+        ).fetchone():
+            raise already
+        rng = _slide_range(steps[0])
+        try:
+            cur = conn.execute(
+                "INSERT INTO runs (lesson_id, class_id, status, current_step, current_slide,"
+                " started_at) VALUES (?, ?, 'live', 0, ?, ?)",
+                (lesson_id, class_id, rng[0] if rng else 0, db.now()),
+            )
+        except sqlite3.IntegrityError:
+            raise already from None
+        return int(cur.lastrowid)  # type: ignore[arg-type]
+
+
+def get_owned(teacher_id: int, run_id: int) -> sqlite3.Row:
+    """The run row, or LookupError when it is missing or its lesson or class is not the
+    teacher's."""
+    conn = db.connect()
+    try:
+        row = conn.execute(
+            "SELECT r.* FROM runs r JOIN lessons l ON l.id = r.lesson_id"
+            " JOIN classes c ON c.id = r.class_id"
+            " WHERE r.id = ? AND l.teacher_id = ? AND c.teacher_id = ?",
+            (run_id, teacher_id, teacher_id),
+        ).fetchone()
+    finally:
+        conn.close()
+    if row is None:
+        raise LookupError(f"run {run_id} not found")
+    return row
+
+
+def list_for(teacher_id: int, *, live_only: bool = False) -> list[dict[str, Any]]:
+    conn = db.connect()
+    try:
+        rows = conn.execute(
+            "SELECT r.id, r.lesson_id, l.title AS lesson_title, r.class_id, c.name AS class_name,"
+            " r.started_at FROM runs r JOIN lessons l ON l.id = r.lesson_id"
+            " JOIN classes c ON c.id = r.class_id"
+            " WHERE l.teacher_id = ? AND c.teacher_id = ?"
+            + (" AND r.status = 'live'" if live_only else "")
+            + " ORDER BY r.started_at DESC, r.id DESC",
+            (teacher_id, teacher_id),
+        ).fetchall()
+    finally:
+        conn.close()
+    return [dict(r) for r in rows]
+
+
+def live_for_class(class_id: int) -> sqlite3.Row | None:
+    conn = db.connect()
+    try:
+        return conn.execute(
+            "SELECT * FROM runs WHERE class_id = ? AND status = 'live'", (class_id,)
+        ).fetchone()
+    finally:
+        conn.close()
+
+
+def end(run_id: int) -> None:
+    """End the run and clear its timer. Ending an ended run does nothing."""
+    with db.transaction() as conn:
+        row = conn.execute("SELECT status FROM runs WHERE id = ?", (run_id,)).fetchone()
+        if row is None:
+            raise LookupError(f"run {run_id} does not exist")
+        if row["status"] == "ended":
+            return
+        bump(conn, run_id)
+        conn.execute(
+            "UPDATE runs SET status = 'ended', ended_at = ?, timer_ends_at = NULL,"
+            " timer_label = NULL WHERE id = ?",
+            (db.now(), run_id),
+        )
+
+
+def reopen(run_id: int) -> None:
+    """Make an ended run live again, where it was. Blocked when the class has another live run.
+    Reopening a live run does nothing."""
+    with db.transaction() as conn:
+        row = conn.execute(
+            "SELECT r.status, r.class_id, c.name FROM runs r JOIN classes c ON c.id = r.class_id"
+            " WHERE r.id = ?",
+            (run_id,),
+        ).fetchone()
+        if row is None:
+            raise LookupError(f"run {run_id} does not exist")
+        if row["status"] == "live":
+            return
+        if conn.execute(
+            "SELECT 1 FROM runs WHERE class_id = ? AND status = 'live'", (row["class_id"],)
+        ).fetchone():
+            raise Blocked(f"{row['name']} already has a live lesson")
+        bump(conn, run_id)
+        conn.execute("UPDATE runs SET status = 'live', ended_at = NULL WHERE id = ?", (run_id,))
+
+
+def _set_position(conn: sqlite3.Connection, run_id: int, step: int, slide: int | None) -> None:
+    bump(conn, run_id)
+    if slide is None:
+        conn.execute("UPDATE runs SET current_step = ? WHERE id = ?", (step, run_id))
+    else:
+        conn.execute(
+            "UPDATE runs SET current_step = ?, current_slide = ? WHERE id = ?",
+            (step, slide, run_id),
+        )
+
+
+def move(
+    run_id: int, direction: Literal["next", "back"], expected: tuple[int, int]
+) -> None:
+    """Next or Back by one slide inside a slides step, else by one step. `expected` is
+    `(current_step, current_slide)` as the console showed it: a double press, or a move made
+    from another device, finds the lesson elsewhere and is refused."""
+    with db.transaction() as conn:
+        run = live_row(conn, run_id)
+        here = (run["current_step"], run["current_slide"])
+        if here != tuple(expected):
+            raise Blocked(MOVED_ON)
+        steps = lessons.steps(run["lesson_id"])
+        step, slide = here
+        rng = _slide_range(steps[step]) if step < len(steps) else None
+        if direction == "next":
+            if rng and slide < rng[1]:
+                _set_position(conn, run_id, step, slide + 1)
+            elif step + 1 < len(steps):
+                nxt = _slide_range(steps[step + 1])
+                _set_position(conn, run_id, step + 1, nxt[0] if nxt else None)
+            else:
+                raise Blocked("This is the last step")
+        else:
+            if rng and slide > rng[0]:
+                _set_position(conn, run_id, step, slide - 1)
+            elif step > 0:
+                prev = _slide_range(steps[step - 1])
+                _set_position(conn, run_id, step - 1, prev[1] if prev else None)
+            else:
+                raise Blocked("This is the first step")
+
+
+def go_to(run_id: int, step: int, slide: int | None = None) -> None:
+    """Jump to a step (and a 0-based deck index, defaulting to a slides step's first slide).
+    ValueError for a step that does not exist or a slide outside a slides step's range."""
+    with db.transaction() as conn:
+        run = live_row(conn, run_id)
+        steps = lessons.steps(run["lesson_id"])
+        if not 0 <= step < len(steps):
+            raise ValueError(f"step must be 0 to {len(steps) - 1}")
+        rng = _slide_range(steps[step])
+        if rng is None:
+            _set_position(conn, run_id, step, None)
+            return
+        if slide is None:
+            slide = rng[0]
+        elif not rng[0] <= slide <= rng[1]:
+            raise ValueError(f"slide must be {rng[0]} to {rng[1]} for that step")
+        _set_position(conn, run_id, step, slide)
+
+
+def open_stretch(run_id: int, first: int, last: int) -> None:
+    """Let students work through steps `first..last` at their own pace."""
+    with db.transaction() as conn:
+        run = live_row(conn, run_id)
+        count = len(lessons.steps(run["lesson_id"]))
+        if not 0 <= first <= last < count:
+            raise ValueError(f"a stretch is steps 0 to {count - 1}, with the first not after the last")
+        bump(conn, run_id)
+        conn.execute(
+            "UPDATE runs SET stretch_first = ?, stretch_last = ? WHERE id = ?",
+            (first, last, run_id),
+        )
+
+
+def close_stretch(run_id: int, to: int | None = None) -> None:
+    """Bring the class back together at step `to` (default: the step after the stretch,
+    clamped to the last step). Students' own positions are kept."""
+    with db.transaction() as conn:
+        run = live_row(conn, run_id)
+        if run["stretch_first"] is None:
+            raise Blocked("No stretch is open")
+        steps = lessons.steps(run["lesson_id"])
+        last_step = len(steps) - 1
+        target = run["stretch_last"] + 1 if to is None else to
+        if target < 0:
+            raise ValueError("step must not be negative")
+        target = min(target, last_step)
+        rng = _slide_range(steps[target])
+        _set_position(conn, run_id, target, rng[0] if rng else None)
+        conn.execute(
+            "UPDATE runs SET stretch_first = NULL, stretch_last = NULL WHERE id = ?", (run_id,)
+        )
+
+
+def access(run: Mapping[str, Any], position: int) -> Literal["open", "review", "locked"]:
+    """What a student may do at step `position`: `open` (work on it), `review` (look back),
+    `locked` (not yet). An ended run is all review."""
+    if run["status"] != "live":
+        return "review"
+    first = run["stretch_first"]
+    if first is not None:
+        if position < first:
+            return "review"
+        return "open" if position <= run["stretch_last"] else "locked"
+    cur = run["current_step"]
+    if position < cur:
+        return "review"
+    return "open" if position == cur else "locked"
+
+
+def view_position(run: Mapping[str, Any], member_position: int | None) -> int:
+    """The step a student sees: the teacher's step when following; inside a stretch their own
+    (`last + 1` means done) when it lies in `first..last + 1`, else the stretch's first."""
+    first = run["stretch_first"]
+    if first is None:
+        return int(run["current_step"])
+    if member_position is not None and first <= member_position <= run["stretch_last"] + 1:
+        return member_position
+    return int(first)

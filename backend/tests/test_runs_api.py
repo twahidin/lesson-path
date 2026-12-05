@@ -1,0 +1,117 @@
+import pytest
+
+
+def base(rid):
+    return f"/api/teacher/runs/{rid}"
+
+
+@pytest.fixture
+def api(teacher_client, tmp_path, fake_convert):
+    from fixtures import make_pptx
+
+    c = teacher_client
+    lid = c.post("/api/teacher/lessons", json={"title": "Cells"}).json()["id"]
+    p = tmp_path / "d.pptx"
+    make_pptx.build(p, [(f"T{i}", f"note {i}") for i in range(1, 6)])
+    with p.open("rb") as f:
+        assert c.put(f"/api/teacher/lessons/{lid}/deck", files={"file": ("d.pptx", f, "application/octet-stream")}).status_code in (200, 202)
+    r = c.put(f"/api/teacher/lessons/{lid}/steps", json={"steps": [
+        {"type": "slides", "title": "A", "settings": {"first": 1, "last": 3}},
+        {"type": "slides", "title": "B", "settings": {"first": 4, "last": 5}}]})
+    assert r.status_code == 200, r.text
+    cid = c.post("/api/teacher/classes", json={"name": "3A"}).json()["id"]
+    return c, lid, cid
+
+
+def test_requires_sign_in(client):
+    assert client.get("/api/teacher/runs").status_code == 401
+    assert client.post("/api/teacher/runs", json={"lesson_id": 1, "class_id": 1}).status_code == 401
+
+
+def test_full_flow(api):
+    c, lid, cid = api
+    r = c.post("/api/teacher/runs", json={"lesson_id": lid, "class_id": cid})
+    assert r.status_code == 201
+    rid = r.json()["id"]
+    live = c.get("/api/teacher/runs?live=1").json()
+    assert [(x["id"], x["lesson_title"], x["class_name"]) for x in live] == [(rid, "Cells", "3A")]
+    assert set(live[0]) == {"id", "lesson_id", "lesson_title", "class_id", "class_name", "started_at"}
+    assert c.get("/api/teacher/classes").json()[0]["live_run_id"] == rid
+
+    r = c.post(f"{base(rid)}/move", json={"direction": "next", "expected_step": 0, "expected_slide": 0})
+    run = r.json()["run"]
+    assert (run["current_step"], run["current_slide"], run["status"], run["title"]) == (0, 1, "live", "Cells")
+    assert len(run["slides"]) == 5 and set(run["slides"][0]) == {"image", "thumb"}
+    assert run["stretch"] is None and run["timer"] is None and len(run["steps"]) == 2
+
+    r = c.post(f"{base(rid)}/goto", json={"step": 1})
+    assert (r.json()["run"]["current_step"], r.json()["run"]["current_slide"]) == (1, 3)
+    r = c.post(f"{base(rid)}/goto", json={"step": 0, "slide": 2})
+    assert r.json()["run"]["current_slide"] == 2
+
+    r = c.post(f"{base(rid)}/stretch", json={"first": 0, "last": 1})
+    assert r.json()["run"]["stretch"] == {"first": 0, "last": 1}
+    r = c.post(f"{base(rid)}/stretch/close", json={})
+    assert r.json()["run"]["stretch"] is None and r.json()["run"]["current_step"] == 1
+
+    r = c.post(f"{base(rid)}/timer", json={"seconds": 300})
+    assert r.json()["run"]["timer"]["label"] == "Timer"
+    r = c.post(f"{base(rid)}/timer/extend", json={"seconds": 120})
+    assert r.json()["run"]["timer"]["ends_at"]
+    r = c.delete(f"{base(rid)}/timer")
+    assert r.status_code == 200 and r.json()["run"]["timer"] is None
+
+    r = c.post(f"{base(rid)}/end")
+    assert r.json()["run"]["status"] == "ended"
+    assert c.get("/api/teacher/runs?live=1").json() == []
+    assert [x["id"] for x in c.get("/api/teacher/runs").json()] == [rid]
+    assert c.post(f"{base(rid)}/reopen").json()["run"]["status"] == "live"
+
+
+def test_notes_are_teacher_only_and_pair_with_slides(api):
+    c, lid, cid = api
+    rid = c.post("/api/teacher/runs", json={"lesson_id": lid, "class_id": cid}).json()["id"]
+    notes = c.get(f"{base(rid)}/notes").json()
+    assert [n["position"] for n in notes] == [1, 2, 3, 4, 5]
+    assert set(notes[0]) == {"position", "notes"} and notes[0]["notes"]
+    snap = c.post(f"{base(rid)}/goto", json={"step": 0}).json()["run"]
+    assert "notes" not in str(snap)
+
+
+def test_refusals_are_409_and_bad_values_422(api):
+    c, lid, cid = api
+    rid = c.post("/api/teacher/runs", json={"lesson_id": lid, "class_id": cid}).json()["id"]
+    r = c.post("/api/teacher/runs", json={"lesson_id": lid, "class_id": cid})
+    assert (r.status_code, r.json()["detail"]) == (409, "3A already has a live lesson")
+    r = c.post(f"{base(rid)}/move", json={"direction": "next", "expected_step": 1, "expected_slide": 1})
+    assert (r.status_code, r.json()["detail"]) == (409, "The lesson has already moved on")
+    assert c.post(f"{base(rid)}/stretch/close", json={}).status_code == 409
+    assert c.post(f"{base(rid)}/move", json={"direction": "sideways", "expected_step": 0, "expected_slide": 0}).status_code == 422
+    assert c.post(f"{base(rid)}/goto", json={"step": 9}).status_code == 422
+    assert c.post(f"{base(rid)}/stretch", json={"first": 1, "last": 0}).status_code == 422
+    assert c.post(f"{base(rid)}/timer", json={"seconds": 3}).status_code == 422
+    assert c.post(f"{base(rid)}/timer/extend", json={"seconds": 99999}).status_code == 422
+    assert c.put(f"/api/teacher/lessons/{lid}/steps", json={"steps": []}).status_code == 409
+
+
+def test_other_teachers_ids_are_404(api, helper_client):
+    c, lid, cid = api
+    rid = c.post("/api/teacher/runs", json={"lesson_id": lid, "class_id": cid}).json()["id"]
+    h = helper_client
+    assert h.post("/api/teacher/runs", json={"lesson_id": lid, "class_id": cid}).status_code == 404
+    hc = h.post("/api/teacher/classes", json={"name": "9Z"}).json()["id"]
+    assert h.post("/api/teacher/runs", json={"lesson_id": lid, "class_id": hc}).status_code == 404
+    assert c.post("/api/teacher/runs", json={"lesson_id": lid, "class_id": hc}).status_code == 404
+    assert h.get(f"{base(rid)}/notes").status_code == 404
+    calls = [
+        ("post", "/move", {"direction": "next", "expected_step": 0, "expected_slide": 0}),
+        ("post", "/goto", {"step": 0}), ("post", "/stretch", {"first": 0, "last": 1}),
+        ("post", "/stretch/close", {}), ("post", "/timer", {"seconds": 60}),
+        ("post", "/timer/extend", {"seconds": 60}), ("delete", "/timer", None),
+        ("post", "/end", None), ("post", "/reopen", None),
+    ]
+    for method, path, body in calls:
+        kw = {} if body is None else {"json": body}
+        assert getattr(h, method)(base(rid) + path, **kw).status_code == 404, path
+    assert h.get("/api/teacher/runs").json() == []
+    assert c.get(f"{base(rid)}/notes").status_code == 200

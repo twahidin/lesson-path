@@ -7,6 +7,7 @@ from typing import Any
 
 from app import db
 from app import modules
+from app.core.errors import Blocked
 from app.modules import LessonContext
 
 MAX_TITLE = 80
@@ -134,6 +135,10 @@ def replace_steps(
     step's row; one without is new; a step not mentioned is removed."""
     get_owned(teacher_id, lesson_id)
     with db.transaction() as conn:
+        if conn.execute(
+            "SELECT 1 FROM runs WHERE lesson_id = ? AND status = 'live'", (lesson_id,)
+        ).fetchone():
+            raise Blocked("End the live lesson before changing its steps")
         ctx = _context(conn, lesson_id)
         existing = {
             r["id"]

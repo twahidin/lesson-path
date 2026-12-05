@@ -11,7 +11,7 @@ def test_class_lifecycle(teacher_client):
     assert len(r.json()["code"]) == codes.CODE_LENGTH
     listed = teacher_client.get("/api/teacher/classes").json()
     assert [(c["id"], c["name"], c["student_count"]) for c in listed] == [(cid, "3A", 0)]
-    assert set(listed[0]) == {"id", "name", "code", "student_count"}
+    assert set(listed[0]) == {"id", "name", "code", "student_count", "live_run_id"}
     assert teacher_client.patch(f"/api/teacher/classes/{cid}", json={"name": "3B"}).status_code == 200
     assert teacher_client.get(f"/api/teacher/classes/{cid}").json()["name"] == "3B"
     assert teacher_client.delete(f"/api/teacher/classes/{cid}").status_code == 204
