@@ -14,6 +14,7 @@ from app import db
 from app.api import cors
 from app.api import files as files_api
 from app.api import signin
+from app.api import student as student_api
 from app.api.teacher import accounts as teacher_accounts
 from app.api.teacher import auth as teacher_auth
 from app.api.teacher import classes as teacher_classes
@@ -126,6 +127,7 @@ app.include_router(teacher_accounts.router)
 app.include_router(teacher_classes.router)
 app.include_router(teacher_lessons.router)
 app.include_router(teacher_runs.router)
+app.include_router(student_api.router)
 
 
 @app.get("/api/health")

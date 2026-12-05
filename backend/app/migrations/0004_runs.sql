@@ -20,3 +20,19 @@ CREATE TABLE runs (
 CREATE INDEX runs_lesson ON runs(lesson_id);
 CREATE INDEX runs_class ON runs(class_id);
 CREATE UNIQUE INDEX one_live_run_per_class ON runs(class_id) WHERE status = 'live';
+
+-- A student's place in a run. `position` is their own step inside an open stretch (NULL until
+-- they move; `last + 1` means done) and is kept when the stretch closes and reopens. `rev`
+-- moves only when `position` or `opened_json` does, so a heartbeat never invalidates a poll.
+CREATE TABLE run_members (
+    run_id           INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    student_id       INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    position         INTEGER,
+    opened_json      TEXT NOT NULL DEFAULT '[]',
+    rev              INTEGER NOT NULL DEFAULT 0,
+    joined_at        TEXT NOT NULL,
+    last_seen_at     TEXT NOT NULL,
+    last_activity_at TEXT,
+    PRIMARY KEY (run_id, student_id)
+);
+CREATE INDEX run_members_student ON run_members(student_id);

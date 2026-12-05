@@ -90,3 +90,13 @@ def by_code(code: str) -> sqlite3.Row | None:
         return conn.execute("SELECT * FROM classes WHERE code = ?", (code,)).fetchone()
     finally:
         conn.close()
+
+
+def name_of(class_id: int) -> str | None:
+    """The class's name, or None when it does not exist. One primary-key read, for the poll."""
+    conn = db.connect()
+    try:
+        row = conn.execute("SELECT name FROM classes WHERE id = ?", (class_id,)).fetchone()
+    finally:
+        conn.close()
+    return None if row is None else row["name"]
