@@ -1,5 +1,8 @@
 import { getToken, onUnauthorized, type Scope } from './auth'
-import type { ClassDetail, ClassSummary, StudentRow, TeacherAccount, TeacherMe } from './types'
+import type {
+  ClassDetail, ClassSummary, LessonDetail, LessonSummary, Step, StepInput, StudentRow,
+  TeacherAccount, TeacherMe,
+} from './types'
 
 export const BASE = (import.meta.env.VITE_API_BASE ?? 'http://localhost:8000').replace(/\/+$/, '')
 
@@ -128,6 +131,24 @@ export const api = {
         t<{ pin: string }>('POST', `/api/teacher/classes/${cid}/students/${sid}/pin`),
       unlock: (cid: number, sid: number) =>
         t<void>('POST', `/api/teacher/classes/${cid}/students/${sid}/unlock`),
+    },
+    /** The teacher's own lessons. Another teacher's id answers 404. `uploadDeck` answers 202
+     *  and converts in the background (409 while one is converting, 413 over 50 MB, 415 not a
+     *  .pptx); `putSteps` answers 422 with `detail: {step, message}` (step is 0-based). */
+    lessons: {
+      list: () => t<LessonSummary[]>('GET', '/api/teacher/lessons'),
+      create: (title: string) => t<{ id: number; title: string }>('POST', '/api/teacher/lessons', { title }),
+      get: (lid: number) => t<LessonDetail>('GET', `/api/teacher/lessons/${lid}`),
+      rename: (lid: number, title: string) =>
+        t<{ id: number; title: string }>('PATCH', `/api/teacher/lessons/${lid}`, { title }),
+      remove: (lid: number) => t<void>('DELETE', `/api/teacher/lessons/${lid}`),
+      uploadDeck: (lid: number, file: File) => {
+        const form = new FormData()
+        form.append('file', file)
+        return t<{ job_id: number }>('PUT', `/api/teacher/lessons/${lid}/deck`, form)
+      },
+      putSteps: (lid: number, steps: StepInput[]) =>
+        t<{ steps: Step[]; problems: string[] }>('PUT', `/api/teacher/lessons/${lid}/steps`, { steps }),
     },
   },
 }

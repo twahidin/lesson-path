@@ -5,6 +5,8 @@ import '../../styles/console.css'
 import AccountsPage from './AccountsPage'
 import ClassesPage from './ClassesPage'
 import ClassPage from './ClassPage'
+import LessonEditor from './LessonEditor'
+import LessonsPage from './LessonsPage'
 import LoginPage from './LoginPage'
 import { MeProvider, useIsAdmin } from './me'
 import PinSheet from './PinSheet'
@@ -37,12 +39,12 @@ function Console() {
   )
 }
 
-// Task 9 adds Lessons beside Classes.
 function Home() {
   return (
     <>
       <div className="page-head"><h1>Your workspace</h1></div>
       <ul className="link-list">
+        <li><Link to="/teacher/lessons">Lessons</Link></li>
         <li><Link to="/teacher/classes">Classes</Link></li>
       </ul>
     </>
@@ -60,6 +62,8 @@ export default function Teacher() {
           <Route index element={<Home />} />
           <Route path="classes" element={<ClassesPage />} />
           <Route path="classes/:cid" element={<ClassPage />} />
+          <Route path="lessons" element={<LessonsPage />} />
+          <Route path="lessons/:lid" element={<LessonEditor />} />
           <Route path="accounts" element={<AccountsPage />} />
         </Route>
       </Route>

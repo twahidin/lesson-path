@@ -1,0 +1,287 @@
+import { act, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { http, HttpResponse } from 'msw'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { LessonDetail } from '../../lib/types'
+import { lessonDetail } from '../../test/fixtures'
+import { ORIGIN, server } from '../../test/msw'
+import LessonEditor from './LessonEditor'
+
+const NOTE = "Click animations show as the finished slide, and videos don't play."
+const URL7 = `${ORIGIN}/api/teacher/lessons/7`
+
+const mount = () => render(
+  <MemoryRouter initialEntries={['/teacher/lessons/7']}>
+    <Routes><Route path="/teacher/lessons/:lid" element={<LessonEditor />} /></Routes>
+  </MemoryRouter>,
+)
+const serve = (d: LessonDetail) => server.use(http.get(URL7, () => HttpResponse.json(d)))
+const withDeck = (deck: LessonDetail['deck'], steps: LessonDetail['steps'] = []): LessonDetail =>
+  ({ ...lessonDetail, deck, steps })
+const pptx = () => new File(['x'], 'deck.pptx')
+
+afterEach(() => { vi.useRealTimers() })
+
+describe('LessonEditor deck panel', () => {
+  it('always shows the animation and video line, with or without a deck', async () => {
+    serve(withDeck(null))
+    mount()
+    expect(await screen.findByText(NOTE)).toBeTruthy()
+  })
+
+  it('shows Converting until the polled deck is ready, then thumbnails and notes', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    let gets = 0
+    server.use(
+      http.get(URL7, () => {
+        gets += 1
+        return HttpResponse.json(gets < 3 ? withDeck({ status: 'converting', error: null, slide_count: 0, slides: [] })
+          : lessonDetail)
+      }),
+    )
+    mount()
+    await screen.findByLabelText('Upload PowerPoint')
+    // first load: converting already (gets === 1)
+    expect(await screen.findByText('Converting…')).toBeTruthy()
+    expect(screen.queryByAltText('Slide 1')).toBeNull()
+    await act(() => vi.advanceTimersByTimeAsync(2000))
+    expect(screen.getByText('Converting…')).toBeTruthy() // second answer still converting
+    await act(() => vi.advanceTimersByTimeAsync(2000))
+    expect(await screen.findByAltText('Slide 1')).toBeTruthy()
+    expect(screen.queryByText('Converting…')).toBeNull()
+    expect(screen.getByText('Say hello')).toBeTruthy()
+    expect(screen.getByText('Define the word')).toBeTruthy()
+    expect(screen.getByAltText('Slide 1').getAttribute('src')).toBe(`${ORIGIN}/api/files/thumb1`)
+  })
+
+  it('stops polling once the deck is no longer converting, and on unmount', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    let gets = 0
+    server.use(http.get(URL7, () => {
+      gets += 1
+      return HttpResponse.json(gets === 1
+        ? withDeck({ status: 'converting', error: null, slide_count: 0, slides: [] }) : lessonDetail)
+    }))
+    const { unmount } = mount()
+    await screen.findByText('Converting…')
+    await act(() => vi.advanceTimersByTimeAsync(2000))
+    await screen.findByAltText('Slide 1')
+    const after = gets
+    await act(() => vi.advanceTimersByTimeAsync(10000))
+    expect(gets).toBe(after)
+
+    // and a converting page that unmounts leaves no timer behind
+    gets = 0
+    server.use(http.get(URL7, () => {
+      gets += 1
+      return HttpResponse.json(withDeck({ status: 'converting', error: null, slide_count: 0, slides: [] }))
+    }))
+    unmount()
+    const second = mount()
+    await screen.findByText('Converting…')
+    const before = gets
+    second.unmount()
+    await act(() => vi.advanceTimersByTimeAsync(10000))
+    expect(gets).toBe(before)
+  })
+
+  it('shows a failed deck error beside the upload button', async () => {
+    serve(withDeck({ status: 'failed', error: 'That file would not convert.', slide_count: 0, slides: [] }))
+    mount()
+    expect(await screen.findByText('That file would not convert.')).toBeTruthy()
+    expect(screen.getByLabelText('Upload PowerPoint')).toBeTruthy()
+    expect(screen.getByText(NOTE)).toBeTruthy()
+  })
+
+  it('keeps the old thumbnails while a re-upload converts', async () => {
+    serve({ ...lessonDetail, deck: { ...lessonDetail.deck!, status: 'converting' } })
+    mount()
+    expect(await screen.findByText('Converting the new deck…')).toBeTruthy()
+    expect(screen.getByAltText('Slide 2')).toBeTruthy()
+  })
+
+  it('uploads the file as multipart field "file"', async () => {
+    let seen: FormDataEntryValue | null = null
+    server.use(
+      http.get(URL7, () => HttpResponse.json(withDeck(null))),
+      http.put(`${URL7}/deck`, async ({ request }) => {
+        seen = (await request.formData()).get('file')
+        return HttpResponse.json({ job_id: 1 }, { status: 202 })
+      }),
+    )
+    mount()
+    const user = userEvent.setup()
+    await user.upload(await screen.findByLabelText('Upload PowerPoint'), pptx())
+    await waitFor(() => expect((seen as File | null)?.name).toBe('deck.pptx'))
+  })
+
+  it.each([
+    [409, 'The slides are still converting. Try again in a moment.'],
+    [413, 'That file is over 50 MB.'],
+    [415, 'Upload a PowerPoint file (.pptx).'],
+  ])('shows the server message for a %i upload', async (status, message) => {
+    server.use(
+      http.get(URL7, () => HttpResponse.json(withDeck(null))),
+      http.put(`${URL7}/deck`, () => HttpResponse.json({ detail: message }, { status })),
+    )
+    mount()
+    const user = userEvent.setup()
+    await user.upload(await screen.findByLabelText('Upload PowerPoint'), pptx())
+    expect((await screen.findByRole('alert')).textContent).toBe(message)
+  })
+
+  it('says uploaded, not failed, when the refresh after an upload fails', async () => {
+    let gets = 0
+    server.use(
+      http.get(URL7, () => {
+        gets += 1
+        return gets === 1 ? HttpResponse.json(withDeck(null)) : HttpResponse.json({ detail: 'boom' }, { status: 500 })
+      }),
+      http.put(`${URL7}/deck`, () => HttpResponse.json({ job_id: 1 }, { status: 202 })),
+    )
+    mount()
+    const user = userEvent.setup()
+    await user.upload(await screen.findByLabelText('Upload PowerPoint'), pptx())
+    expect((await screen.findByRole('alert')).textContent)
+      .toBe("Uploaded, but the page couldn't refresh. Reload the page.")
+  })
+
+  it('collapses each slide note', async () => {
+    serve(lessonDetail)
+    mount()
+    const details = (await screen.findByText('Say hello')).closest('details')
+    expect(details).not.toBeNull()
+    expect(details!.open).toBe(false)
+  })
+})
+
+describe('LessonEditor steps', () => {
+  it('adds a slides step and saves the whole list', async () => {
+    let body: unknown = null
+    server.use(
+      http.get(URL7, () => HttpResponse.json(withDeck(lessonDetail.deck))),
+      http.put(`${URL7}/steps`, async ({ request }) => {
+        body = await request.json()
+        return HttpResponse.json({ steps: [], problems: [] })
+      }),
+    )
+    mount()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Add slides step' }))
+    // default: first 1, last = the slide count
+    expect((screen.getByLabelText('First slide') as HTMLInputElement).value).toBe('1')
+    expect((screen.getByLabelText('Last slide') as HTMLInputElement).value).toBe('3')
+    await user.type(screen.getByLabelText('Step title'), 'Warm-up')
+    await user.click(screen.getByRole('button', { name: 'Save steps' }))
+    await waitFor(() => expect(body).toEqual({
+      steps: [{ type: 'slides', title: 'Warm-up', settings: { first: 1, last: 3 } }],
+    }))
+  })
+
+  it('edits first and last, and shows the slide at each end', async () => {
+    serve(lessonDetail)
+    mount()
+    const user = userEvent.setup()
+    await screen.findByLabelText('Step title')
+    expect(screen.getByAltText('First slide: slide 1').getAttribute('src')).toBe(`${ORIGIN}/api/files/thumb1`)
+    expect(screen.getByAltText('Last slide: slide 2').getAttribute('src')).toBe(`${ORIGIN}/api/files/thumb2`)
+    const last = screen.getByLabelText('Last slide')
+    await user.clear(last)
+    await user.type(last, '3')
+    expect(screen.getByAltText('Last slide: slide 3').getAttribute('src')).toBe(`${ORIGIN}/api/files/thumb3`)
+  })
+
+  it('moves and removes steps, sending ids of the steps that exist', async () => {
+    let body: { steps: { id?: number; title: string }[] } | null = null
+    const two: LessonDetail = {
+      ...lessonDetail,
+      steps: [
+        { id: 11, position: 1, type: 'slides', title: 'One', settings: { first: 1, last: 1 } },
+        { id: 12, position: 2, type: 'slides', title: 'Two', settings: { first: 2, last: 2 } },
+        { id: 13, position: 3, type: 'slides', title: 'Three', settings: { first: 3, last: 3 } },
+      ],
+    }
+    server.use(
+      http.get(URL7, () => HttpResponse.json(two)),
+      http.put(`${URL7}/steps`, async ({ request }) => {
+        body = (await request.json()) as typeof body
+        return HttpResponse.json({ steps: two.steps, problems: [] })
+      }),
+    )
+    mount()
+    const user = userEvent.setup()
+    await screen.findByDisplayValue('One')
+    const items = () => screen.getAllByRole('listitem').filter((li) => li.dataset.step !== undefined)
+    // Up on the first and Down on the last are disabled
+    expect((within(items()[0]).getByRole('button', { name: 'Move up' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((within(items()[2]).getByRole('button', { name: 'Move down' }) as HTMLButtonElement).disabled).toBe(true)
+    await user.click(within(items()[1]).getByRole('button', { name: 'Move up' }))
+    await user.click(within(items()[2]).getByRole('button', { name: 'Remove step' }))
+    await user.click(screen.getByRole('button', { name: 'Save steps' }))
+    await waitFor(() => expect(body).not.toBeNull())
+    expect(body!.steps.map((s) => [s.id, s.title])).toEqual([[12, 'Two'], [11, 'One']])
+  })
+
+  it('shows a 422 beside the step it names', async () => {
+    const two: LessonDetail = {
+      ...lessonDetail,
+      steps: [
+        { id: 11, position: 1, type: 'slides', title: 'One', settings: { first: 1, last: 1 } },
+        { id: 12, position: 2, type: 'slides', title: 'Two', settings: { first: 2, last: 9 } },
+      ],
+    }
+    server.use(
+      http.get(URL7, () => HttpResponse.json(two)),
+      http.put(`${URL7}/steps`, () => HttpResponse.json(
+        { detail: { step: 1, message: 'The last slide is past the end of the deck.' } }, { status: 422 })),
+    )
+    mount()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Save steps' }))
+    const alert = await screen.findByText('The last slide is past the end of the deck.')
+    const items = screen.getAllByRole('listitem').filter((li) => li.dataset.step !== undefined)
+    expect(items[1].contains(alert)).toBe(true)
+    expect(items[0].contains(alert)).toBe(false)
+  })
+
+  it('renders problems as a warning band above the steps', async () => {
+    serve({ ...lessonDetail, problems: ['Step 1 points past the end of the deck.'] })
+    mount()
+    const band = await screen.findByRole('status')
+    expect(band.textContent).toContain('Step 1 points past the end of the deck.')
+    const firstStep = screen.getByLabelText('Step title')
+    expect(band.compareDocumentPosition(firstStep) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('warns before leaving with unsaved changes, and not otherwise', async () => {
+    serve(lessonDetail)
+    mount()
+    const user = userEvent.setup()
+    await screen.findByLabelText('Step title')
+    const leave = () => {
+      const e = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(e)
+      return e.defaultPrevented
+    }
+    expect(leave()).toBe(false)
+    await user.type(screen.getByLabelText('Step title'), '!')
+    expect(leave()).toBe(true)
+  })
+
+  it('clears the unsaved warning after a successful save', async () => {
+    server.use(
+      http.get(URL7, () => HttpResponse.json(lessonDetail)),
+      http.put(`${URL7}/steps`, () => HttpResponse.json({
+        steps: [{ ...lessonDetail.steps[0], title: 'Intro!' }], problems: [] })),
+    )
+    mount()
+    const user = userEvent.setup()
+    await user.type(await screen.findByLabelText('Step title'), '!')
+    await user.click(screen.getByRole('button', { name: 'Save steps' }))
+    await screen.findByText('Saved.')
+    const e = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(e)
+    expect(e.defaultPrevented).toBe(false)
+  })
+})
