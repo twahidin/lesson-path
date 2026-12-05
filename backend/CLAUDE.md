@@ -15,6 +15,18 @@ python3.12 -m venv .venv && .venv/bin/pip install -e '.[dev]'   # first-time set
 .venv/bin/python -m app.cli create-teacher <username> [--admin] # another account
 ```
 
+The real-LibreOffice conversion test skips on a machine without `soffice`. It runs in the
+container, which is the check that matters before a deploy (from the repository root):
+
+```bash
+docker build -f backend/Dockerfile --target test -t tlp-backend-test .
+docker run --rm tlp-backend-test python -m pytest -q -rs   # expect 0 skipped
+docker build -f backend/Dockerfile -t tlp-backend .         # the runtime image (Railway)
+```
+
+The image keeps its data in `/data` (`TLP_DATABASE_PATH`, `TLP_FILES_DIR`): mount a volume
+there or every redeploy loses classes, lessons and slides.
+
 **The suite must stay green with zero warnings.** `pyproject.toml` sets
 `filterwarnings = ["error"]`, so a new warning is a failing test: fix it in the commit that
 introduced it.
@@ -32,10 +44,51 @@ db.py       connections, migrations, transactions, the clock
 ```
 
 `config.py` is a pydantic-settings `Settings` singleton; every env var is `TLP_`-prefixed
-(`.env.example` lists them). `core/` holds pure helpers (`codes`, `security`, `errors`).
+(`.env.example` lists them). `core/` holds pure helpers (`codes`, `names`, `security`, `errors`);
+`names` cleans and compares display names (trim, collapse whitespace, 40 characters, `casefold`
+as the identity key), so students and classes share one rule.
 
 A service that must refuse an action for a reason the user can act on raises
 `core.errors.Blocked(reason)`; `main.py` answers every `Blocked` with 409 `{"detail": reason}`.
+
+## Step types: the module registry
+
+`app/modules/__init__.py` holds `REGISTRY`, the one place a step type is defined (`slides` today).
+A module (`modules/base.py`) provides `validate` (clean settings or `ValueError` with a message
+for the teacher), `problem` (a warning when saved settings no longer fit the lesson),
+`summary` (the dashboard's per-step figure) and `tracks_activity` (feeds "stuck"). Nothing else
+switches on a type name; an unknown stored type answers 500, so never rename or remove one that
+has shipped. The front end mirrors the list in `src/modules/registry.tsx`
+(`registry.test.ts` fails when they differ).
+
+## Jobs and the converter
+
+A PowerPoint is converted in the background: `services/jobs.py` inserts a `jobs` row and runs the
+work on a small thread pool (`TLP_CONVERT_MAX_CONCURRENT`), marking it `running`, then `done` or
+`failed` (a `UserFacingError` stores its own message). Jobs left running by a restart are
+swept at start-up. `services/convert.py` runs LibreOffice and `pdftoppm` as subprocesses, always
+outside a database transaction. **`TLP_FAKE_CONVERTER=1`** swaps in a converter that draws plain
+placeholder slides, with no LibreOffice needed: the e2e run and a demo use it, and
+`GET /api/health` reports `"converter": "fake"` or `"libreoffice"`. Tests install an inline
+executor (`tests/fakes.py`), so a job has finished when `jobs.start` returns.
+
+## Runs, revisions and the snapshot cache
+
+Every write to a run bumps `runs.rev` once, inside its own transaction; a student's own
+position and opened steps have a separate `run_members.rev`, so a heartbeat never invalidates a
+poll. `services/snapshot.py` builds the run's snapshot once per revision: the cache key is
+**rev plus `started_at`** (an id that was deleted and reused must never hit an old entry),
+and the shared dict it returns must be read, never mutated. Speaker notes are not in it; they
+are teacher-only. `GET /api/student/state?run_rev=&me_rev=` and
+`GET /api/teacher/runs/{id}/live?rev=` answer 200 always and leave `run` / `me` out when the
+revision sent equals the current one; a client with nothing sends -1.
+
+## Identity
+
+`students.id`, `decks.id` and `runs.id` are `AUTOINCREMENT`: an id is never reused, so a token
+or a conversion that outlives its row cannot attach to someone else's. Deleting a student, a
+class or a teacher also revokes the students' sessions (`sessions.revoke_subjects`) in the same
+transaction.
 
 ## Database
 
