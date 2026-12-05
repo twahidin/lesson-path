@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import ConfirmDialog from '../../components/ConfirmDialog'
 import { api, ApiError, BASE } from '../../lib/api'
@@ -23,14 +23,23 @@ export default function RunPage() {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [confirmEnd, setConfirmEnd] = useState(false)
+  const [notesFailed, setNotesFailed] = useState(false)
   const alive = useRef(true)
+
+  // Notes never change during a run, so they are read once (again on Try again).
+  const loadNotes = useCallback(() => {
+    setNotesFailed(false)
+    api.teacher.runs.notes(rid).then(
+      (n) => { if (alive.current) setNotes(n) },
+      () => { if (alive.current) setNotesFailed(true) },
+    )
+  }, [rid])
 
   useEffect(() => {
     alive.current = true
-    // Notes never change during a run, so they are read once; a failure only hides them.
-    api.teacher.runs.notes(rid).then((n) => { if (alive.current) setNotes(n) }, () => {})
+    loadNotes()
     return () => { alive.current = false }
-  }, [rid])
+  }, [loadNotes])
 
   /** One write: shows its refusal in the server's words, applies the answered snapshot. */
   async function write(work: () => Promise<{ run: RunSnapshot }>): Promise<boolean> {
@@ -93,6 +102,9 @@ export default function RunPage() {
             onBack={() => void step('back')}
             onNext={() => void step('next')}
             onEnd={() => setConfirmEnd(true)}
+            // No noopener, on purpose: tokens live in sessionStorage only, and a window opened
+            // from this one inherits a copy of it, which keeps the projector window signed in.
+            // Both pages are same-origin and ours, so there is no tabnabbing risk.
             onOpenProjector={() => window.open(`/teacher/runs/${rid}/present`, '_blank')}
           />
           <div className="run-view">
@@ -112,7 +124,14 @@ export default function RunPage() {
             </div>
             <section className="card run-notes" aria-label="Speaker notes">
               <h2 className="card-title">Speaker notes</h2>
-              <p>{note || <span className="muted">No notes for this slide.</span>}</p>
+              {notesFailed ? (
+                <>
+                  <p className="error">Couldn't load the speaker notes.</p>
+                  <button type="button" className="btn btn-small" onClick={loadNotes}>Try again</button>
+                </>
+              ) : (
+                <p>{note || (notes && <span className="muted">No notes for this slide.</span>)}</p>
+              )}
             </section>
           </div>
           <StretchPanel

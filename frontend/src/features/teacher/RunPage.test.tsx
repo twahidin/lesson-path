@@ -34,6 +34,26 @@ describe('RunPage position and notes', () => {
   })
 })
 
+describe('RunPage notes failing to load', () => {
+  it('says so, rather than claiming the slide has no notes, and Try again recovers', async () => {
+    const world = mount({ notesFail: 1 })
+    await ready()
+    expect(await screen.findByText("Couldn't load the speaker notes.")).toBeInTheDocument()
+    expect(screen.queryByText('No notes for this slide.')).toBeNull()
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText('Notes 2')).toBeInTheDocument()
+    expect(screen.queryByText("Couldn't load the speaker notes.")).toBeNull()
+    expect(world.calls.filter((c) => c.path === '/notes')).toHaveLength(2)
+  })
+
+  it('a slide whose notes are really empty says there are none', async () => {
+    mount({ notes: [1, 2, 3, 4, 5, 6].map((position) => ({ position, notes: '' })) })
+    await ready()
+    expect(await screen.findByText('No notes for this slide.')).toBeInTheDocument()
+    expect(screen.queryByText("Couldn't load the speaker notes.")).toBeNull()
+  })
+})
+
 describe('RunPage moving', () => {
   it('Next posts the shown step and slide, and applies the answer at once', async () => {
     const world = mount()
@@ -180,6 +200,7 @@ describe('RunPage projector', () => {
     mount()
     await ready()
     await userEvent.setup().click(screen.getByRole('button', { name: 'Open projector view' }))
+    // no noopener on purpose: the window inherits sessionStorage, which keeps it signed in
     expect(open).toHaveBeenCalledWith('/teacher/runs/9/present', '_blank')
   })
 })

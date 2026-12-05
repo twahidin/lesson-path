@@ -1,10 +1,11 @@
-import { useEffect } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { useRunPoll } from '../../lib/runPoll'
 import { isStepType, MODULES } from '../../modules/registry'
 import '../../styles/console.css'
 import { useRunMove } from './useRunMove'
 
+const NOTICE_MS = 2000
 const NEXT = new Set(['ArrowRight', ' ', 'PageDown'])
 const BACK = new Set(['ArrowLeft', 'PageUp'])
 
@@ -13,7 +14,20 @@ const BACK = new Set(['ArrowLeft', 'PageUp'])
 export default function PresenterPage() {
   const rid = Number(useParams().rid)
   const { run, apply } = useRunPoll(rid)
-  const move = useRunMove(rid, run, apply)
+  const rawMove = useRunMove(rid, run, apply)
+  const [notice, setNotice] = useState<string | null>(null)
+  const noticeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(noticeTimer.current), [])
+
+  // A refused press says why for a moment, so a teacher driving from here is not left
+  // wondering; a newer refusal restarts the two seconds.
+  const move = useCallback(async (direction: 'next' | 'back') => {
+    const refusal = await rawMove(direction)
+    if (!refusal) return
+    clearTimeout(noticeTimer.current)
+    setNotice(refusal)
+    noticeTimer.current = setTimeout(() => setNotice(null), NOTICE_MS)
+  }, [rawMove])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -30,6 +44,7 @@ export default function PresenterPage() {
   return (
     <div className="presenter" onClick={() => void move('next')}>
       {run && step && View && run.status === 'live' && <View step={step} run={run} />}
+      {notice && <p className="presenter-notice" role="status">{notice}</p>}
       {run && run.status !== 'live' && <p className="presenter-ended">This lesson has ended</p>}
     </div>
   )

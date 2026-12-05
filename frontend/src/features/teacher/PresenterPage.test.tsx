@@ -1,6 +1,6 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { serveRun, until, type RunWorld } from '../../test/runWorld'
 import PresenterPage from './PresenterPage'
 
@@ -14,6 +14,8 @@ function mount(over: Partial<RunWorld> = {}) {
   return { world, view }
 }
 const moves = (w: RunWorld) => w.calls.filter((c) => c.path === '/move').map((c) => c.body)
+
+afterEach(() => { vi.useRealTimers() })
 
 describe('PresenterPage', () => {
   it('shows only the current slide, with no controls', async () => {
@@ -67,5 +69,23 @@ describe('PresenterPage', () => {
     fireEvent.keyDown(window, { key: 'ArrowRight', metaKey: true })
     await new Promise((r) => setTimeout(r, 50))
     expect(moves(world)).toHaveLength(0)
+  })
+
+  it('shows a refused move for two seconds, then removes it; a new refusal restarts the two seconds', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const { world } = mount()
+    await until(() => { expect(screen.getByAltText('Slide 2')).toBeTruthy() })
+    const refuse = () => { world.refuse = { suffix: '/move', status: 409, detail: 'This is the last step' } }
+    refuse()
+    fireEvent.keyDown(window, { key: 'ArrowRight' })
+    await until(() => { expect(screen.getByRole('status').textContent).toBe('This is the last step') })
+    await act(() => vi.advanceTimersByTimeAsync(1500))
+    refuse()
+    fireEvent.keyDown(window, { key: 'ArrowRight' })
+    await until(() => { expect(moves(world)).toHaveLength(2) })
+    await act(() => vi.advanceTimersByTimeAsync(1500)) // 3 s after the first, 1.5 s after the second
+    expect(screen.getByRole('status').textContent).toBe('This is the last step')
+    await act(() => vi.advanceTimersByTimeAsync(600))
+    expect(screen.queryByRole('status')).toBeNull()
   })
 })

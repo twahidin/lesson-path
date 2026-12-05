@@ -29,6 +29,8 @@ export interface RunWorld {
   liveRevs: number[]
   /** /live leaves the run out, so only a write's own answer can change what the page shows. */
   muteLive: boolean
+  /** The next this-many /notes reads fail with a 500. */
+  notesFail: number
 }
 
 /** The server's side of a run: /live, /notes and every write. A write bumps the rev and
@@ -37,7 +39,7 @@ export function serveRun(over: Partial<RunWorld> = {}): RunWorld {
   const world: RunWorld = {
     run: runOf(),
     notes: slides.map((_, i) => ({ position: i + 1, notes: `Notes ${i + 1}` })),
-    calls: [], refuse: null, delayMs: 0, liveRevs: [], muteLive: false, ...over,
+    calls: [], refuse: null, delayMs: 0, liveRevs: [], muteLive: false, notesFail: 0, ...over,
   }
   const bump = (patch: Partial<RunSnapshot>) => { world.run = { ...world.run, ...patch, rev: world.run.rev + 1 } }
   const write = (suffix: string, method: 'post' | 'delete', apply: (b: any) => void) =>
@@ -64,7 +66,14 @@ export function serveRun(over: Partial<RunWorld> = {}): RunWorld {
         dashboard: dashboardOf(),
       })
     }),
-    http.get(`${ORIGIN}/api/teacher/runs/9/notes`, () => HttpResponse.json(world.notes)),
+    http.get(`${ORIGIN}/api/teacher/runs/9/notes`, () => {
+      world.calls.push({ method: 'GET', path: '/notes', body: null })
+      if (world.notesFail > 0) {
+        world.notesFail -= 1
+        return HttpResponse.json({ detail: 'boom' }, { status: 500 })
+      }
+      return HttpResponse.json(world.notes)
+    }),
   )
   write('/move', 'post', (b) => bump({ current_slide: world.run.current_slide + (b.direction === 'next' ? 1 : -1) }))
   write('/goto', 'post', (b) => bump({ current_step: b.step, current_slide: b.slide ?? world.run.current_slide }))
