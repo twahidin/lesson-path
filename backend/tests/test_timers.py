@@ -94,3 +94,13 @@ def test_timer_refused_on_an_ended_run(world):
     runs.end(world.rid)
     with pytest.raises(errors.Blocked):
         timers.set_for_run(world.rid, 60)
+
+
+def test_extend_never_takes_the_time_remaining_past_two_hours(world):
+    db.set_clock(lambda: "2030-01-01T00:00:00Z")
+    assert timers.set_for_run(world.rid, 7200) == "2030-01-01T02:00:00Z"
+    assert timers.extend(world.rid, 120) == "2030-01-01T02:00:00Z"
+    assert timer(world.rid)[0] == "2030-01-01T02:00:00Z"
+    db.set_clock(lambda: "2030-01-01T00:10:00Z")  # 1h50 left: +10 min fits, +30 min is capped
+    assert timers.extend(world.rid, 600) == "2030-01-01T02:10:00Z"
+    assert timers.extend(world.rid, 1800) == "2030-01-01T02:10:00Z"

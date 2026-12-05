@@ -57,7 +57,8 @@ def extend(run_id: int, seconds: int) -> str:
         # "+2" button looking dead
         if current is None or ended(current):
             current = db.now()
-        ends = _plus(current, seconds)
+        # "10 s to 2 h" bounds the time remaining, so +2 min on a full 2 h timer changes nothing
+        ends = min(_plus(current, seconds), _plus(db.now(), MAX_SECONDS))
         conn.execute(
             "UPDATE runs SET timer_ends_at = ?, timer_label = ? WHERE id = ?",
             (ends, DEFAULT_LABEL, run_id),
