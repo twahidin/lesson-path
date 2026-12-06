@@ -34,6 +34,24 @@ def test_token_hash_lookups_are_indexed(conn):
     assert any("USING INDEX" in row["detail"] or "USING COVERING INDEX" in row["detail"] for row in plan)
 
 
+@pytest.mark.parametrize(
+    ("table", "column"),
+    [
+        ("interactive_events", "step_id"),
+        ("interactive_events", "student_id"),
+        ("step_states", "step_id"),
+        ("step_states", "student_id"),
+        ("blank_answers", "student_id"),
+    ],
+)
+def test_work_is_found_by_step_and_by_student_through_an_index(conn, table, column):
+    """Removing a step or a student (and its foreign-key checks and cascades), and a lesson
+    edit's look for students' work, find the rows by an index, never a scan of every event."""
+    plan = conn.execute(f"explain query plan select 1 from {table} where {column} = 1").fetchall()
+    details = " | ".join(row["detail"] for row in plan)
+    assert "SEARCH" in details and "INDEX" in details and "SCAN" not in details, details
+
+
 def test_username_and_token_hash_are_unique(conn):
     conn.execute("insert into teachers (username, password_hash, created_at) values ('a', 'h', 't')")
     with pytest.raises(sqlite3.IntegrityError):
