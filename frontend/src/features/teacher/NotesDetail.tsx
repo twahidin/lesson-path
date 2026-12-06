@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { api, failureMessage } from '../../lib/api'
 import type { RunNotesDetail } from '../handout/types'
 import '../../styles/console.css'
@@ -11,6 +11,8 @@ export default function NotesDetail({ rid, onClose }: { rid: number; onClose(): 
   const [detail, setDetail] = useState<RunNotesDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
   const headingId = useId()
+  const closeRef = useRef<HTMLButtonElement>(null)
+  useEffect(() => closeRef.current?.focus(), [])
 
   useEffect(() => {
     let alive = true
@@ -54,7 +56,7 @@ export default function NotesDetail({ rid, onClose }: { rid: number; onClose(): 
           </ul>
         )}
         <div className="row">
-          <button type="button" className="btn" onClick={onClose}>Close</button>
+          <button type="button" ref={closeRef} className="btn" onClick={onClose}>Close</button>
         </div>
       </div>
     </div>

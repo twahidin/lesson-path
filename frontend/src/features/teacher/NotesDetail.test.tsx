@@ -52,4 +52,13 @@ describe('NotesDetail', () => {
     act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })) })
     expect(onClose).toHaveBeenCalled()
   })
+
+  it('focuses Close on open and keeps the list in its own scrolling box', async () => {
+    serveRun({ detail: detail() })
+    render(<NotesDetail rid={9} onClose={() => {}} />)
+    expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus()
+    const list = (await screen.findByText(/Blank 3/)).closest('ul')
+    expect(list).toHaveClass('notes-list')
+    expect(screen.getByRole('dialog')).toHaveClass('notes-detail')
+  })
 })
