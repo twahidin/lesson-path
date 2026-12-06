@@ -50,8 +50,9 @@ const visible = () => document.visibilityState === 'visible'
 /** Holds what a live interactive page reports for step `stepId` and sends it with `send`: the last
  *  progress and score, `completed`, up to 100 events (any more are dropped and counted), and the
  *  whole seconds the frame was on screen while the page was visible. One report is in flight at
- *  a time, at most once a second; `complete()` goes at once; time alone goes every 30 s. A page
- *  being hidden or going away (`pagehide`), and `dispose`, send what is held with `keepalive`.
+ *  a time, at most once a second; the first `complete()` goes at once; time alone goes every
+ *  30 s. A page being hidden or going away (`pagehide`), and `dispose`, send what is held with
+ *  `keepalive`; what does not fit the last report is counted into its `dropped`.
  *
  *  A failed send (the network, a timeout, a 5xx) keeps what it held for the next one; a 409 (the
  *  step closed) drops it; any other 4xx drops it with a console warning, since sending it again
@@ -64,6 +65,9 @@ export function createReporter(
   /** Sending was asked for while a report was in flight: it goes as soon as that is answered. */
   let urgent = false
   let disposed = false
+  /** `complete()` has gone at once already: a later one is throttled like any other call, so a
+   *  page that calls it in a loop cannot send a report per round trip. */
+  let completeSent = false
   let failures = 0
   /** The wait after the first call, so a burst goes in one report. */
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -194,7 +198,7 @@ export function createReporter(
    *  it goes at once, beside any report in flight, and outlives the page; it never carries what
    *  is in flight (seconds and events add up on the server). Without, it goes as soon as the
    *  report in flight is answered. */
-  function flush(keepalive = false): void {
+  function flush(keepalive = false, last = false): void {
     if (disposed) return
     count()
     if (!anything()) return
@@ -207,6 +211,12 @@ export function createReporter(
       return
     }
     const report = take(KEEPALIVE_EVENT_BYTES)
+    if (last && held.events.length) {
+      // Nothing goes after the last report: events that did not fit are counted, not lost.
+      const dropped = (report.dropped ?? 0) + held.events.length
+      report.dropped = Math.min(dropped, MAX_DROPPED)
+      held.events = []
+    }
     send(stepId, report, { keepalive: true }).catch((e: unknown) => failed(report, e))
     // What did not fit goes the ordinary way.
     if (anything()) note()
@@ -244,6 +254,8 @@ export function createReporter(
     },
     complete() {
       held.completed = true
+      if (completeSent) { note(); return }
+      completeSent = true
       flush()
     },
     dropped() {
@@ -253,7 +265,7 @@ export function createReporter(
     flush,
     dispose() {
       if (disposed) return
-      flush(true)
+      flush(true, true)
       disposed = true
       for (const t of [timer, cooldown, retry, tick]) clearTimeout(t)
       window.removeEventListener('pagehide', onPageHide)

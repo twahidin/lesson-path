@@ -68,11 +68,35 @@ describe('createReporter', () => {
     r.complete()
     expect(send).toHaveBeenCalledTimes(1)
     expect(bodies(send)[0]).toMatchObject({ progress: 0.5, completed: true })
-    // and again at once, inside the second that follows a send
+    // a later complete() is throttled like any other call
     await advance(10)
     r.complete()
+    expect(send).toHaveBeenCalledTimes(1)
+    await advance(990)
     expect(send).toHaveBeenCalledTimes(2)
     expect(bodies(send)[1]).toMatchObject({ completed: true })
+  })
+
+  it('a page calling complete() in a loop sends about once a second', async () => {
+    const send = ok()
+    const r = make(send)
+    for (let i = 0; i < 50; i += 1) {
+      r.complete()
+      await advance(20)
+    }
+    expect(send.mock.calls.length).toBeLessThanOrEqual(2)
+    expect(send.mock.calls.length).toBeGreaterThanOrEqual(1)
+  })
+
+  it('complete() in a loop while offline keeps to the retry schedule', async () => {
+    const send = vi.fn<SendReport>().mockRejectedValue(new TypeError('offline'))
+    const r = make(send)
+    for (let i = 0; i < 300; i += 1) {
+      r.complete()
+      await advance(20)
+    }
+    // 6 s of calls: the first at once, then retries after 1, 2 and 4 s
+    expect(send.mock.calls.length).toBeLessThanOrEqual(4)
   })
 
   it('complete() while a request is in flight goes as soon as it is answered', async () => {
@@ -176,6 +200,17 @@ describe('createReporter', () => {
     await advance(1000)
     const all = bodies(send).flatMap((b) => b.events ?? []).map((e) => (e.data as { i: number }).i)
     expect(all).toEqual(Array.from({ length: 50 }, (_, k) => k))
+  })
+
+  it('events that do not fit the last keepalive report are counted into its dropped', () => {
+    const send = ok()
+    const r = make(send)
+    for (let i = 0; i < 50; i += 1) r.event('big', { text: 'x'.repeat(2000), i })
+    r.dispose()
+    expect(send).toHaveBeenCalledTimes(1)
+    const body = bodies(send)[0]
+    expect(body.events?.length).toBeGreaterThan(0)
+    expect((body.events?.length ?? 0) + (body.dropped ?? 0)).toBe(50)
   })
 
   it('dispose sends what it holds with keepalive, then nothing more', async () => {
