@@ -25,9 +25,11 @@ def test_slides_rejects_bad_ranges(bad):
 def test_registry_is_the_one_place_types_live():
     assert list(modules.REGISTRY) == ["slides", "interactive"]
     m = modules.get("slides")
-    assert (m.type, m.label, m.tracks_activity) == ("slides", "Slides", False)
+    assert (m.type, m.label, m.tracks_activity, m.stuck_needs_report) == (
+        "slides", "Slides", False, False)
     i = modules.get("interactive")
-    assert (i.type, i.label, i.tracks_activity) == ("interactive", "Interactive", True)
+    assert (i.type, i.label, i.tracks_activity, i.stuck_needs_report) == (
+        "interactive", "Interactive", True, True)
     with pytest.raises(ValueError, match="Unknown step type"):
         modules.get("quiz")
 

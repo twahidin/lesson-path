@@ -126,6 +126,7 @@ class _Probe:
     type = "probe"
     label = "Probe"
     tracks_activity = True
+    stuck_needs_report = False
 
     def summary(self, cells, students):
         return {"n": len(cells), "statuses": [c["status"] for c in cells]}
@@ -422,3 +423,74 @@ def test_stuck_on_an_interactive_after_5_idle_minutes(interactive, at):
     assert dashboard.live(w.rid)["students"][0]["stuck"] is False
     assert stuck_at(601) is False
     assert stuck_at(602) is True
+
+
+# A page that makes no calls reports only its time on screen, which is not activity. Stuck on an
+# interactive needs the page to have reported something else for that student in this run, or a
+# working page's silence could not be told from a call-less page's (spec 8.3: it "still works").
+
+
+def _online_on_the_interactive(w, at):
+    sid = students.add(w.cid, "Ana")
+    at(0)
+    members.touch(w.rid, sid)
+    runs.go_to(w.rid, 1)
+    return sid
+
+
+def _stuck(w, sid, at, seconds):
+    at(seconds)
+    members.touch(w.rid, sid)
+    return dashboard.live(w.rid)["students"][0]["stuck"]
+
+
+def test_a_page_that_makes_no_calls_never_flags_stuck(interactive, at):
+    w = interactive
+    sid = _online_on_the_interactive(w, at)
+    assert _stuck(w, sid, at, 400) is False  # not even a row yet
+    for t in (30, 60, 90, 600):
+        at(t)
+        _report(w, sid, seconds=30)
+    assert _stuck(w, sid, at, 900) is False
+    assert _cell(dashboard.live(w.rid), "Ana", w.iid)["status"] == "opened"
+
+
+def test_a_page_whose_events_were_all_dropped_has_made_calls(interactive, at):
+    w = interactive
+    sid = _online_on_the_interactive(w, at)
+    _report(w, sid, dropped=1, seconds=5)
+    assert _stuck(w, sid, at, 300) is False
+    assert _stuck(w, sid, at, 301) is True
+
+
+def test_a_saved_state_counts_as_the_page_making_calls(interactive, at):
+    from app.services import step_states
+
+    w = interactive
+    sid = _online_on_the_interactive(w, at)
+    step_states.save(w.rid, sid, w.iid, {"a": 1})
+    assert _stuck(w, sid, at, 301) is True
+
+
+def test_calls_in_an_earlier_run_do_not_count(interactive, at):
+    w = interactive
+    sid = _online_on_the_interactive(w, at)
+    _report(w, sid, progress=0.5)
+    assert _stuck(w, sid, at, 301) is True
+    runs.end(w.rid)
+    w.rid = runs.start(w.tid, w.lid, w.cid)
+    at(400)
+    members.touch(w.rid, sid)
+    runs.go_to(w.rid, 1)
+    _report(w, sid, seconds=30)
+    assert _stuck(w, sid, at, 1000) is False
+
+
+def test_other_activity_does_not_flag_a_call_less_page(interactive, at):
+    """`last_activity_at` moves for a step opened or a blank saved too, so it alone never says
+    the page makes calls."""
+    w = interactive
+    sid = _online_on_the_interactive(w, at)
+    members.opened(w.rid, sid, w.iid)  # moves last_activity_at
+    _report(w, sid, seconds=30)
+    assert _stuck(w, sid, at, 700) is False

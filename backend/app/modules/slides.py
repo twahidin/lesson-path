@@ -13,6 +13,7 @@ class SlidesModule:
     type = "slides"
     label = "Slides"
     tracks_activity = False
+    stuck_needs_report = False
 
     def validate(self, settings: dict[str, Any], ctx: LessonContext) -> dict[str, Any]:
         if ctx.slide_count is None:

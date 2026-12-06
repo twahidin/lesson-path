@@ -38,7 +38,12 @@ class Cell(TypedDict):
 class Module(Protocol):
     type: str
     label: str
+    # A student on this step can be "stuck" (online, 5 minutes with no activity).
     tracks_activity: bool
+    # ...but only once the step has recorded something from that student in this run besides
+    # time on screen (`step_states`): a page that makes no calls still works, and its silence
+    # says nothing about the student.
+    stuck_needs_report: bool
 
     def validate(self, settings: dict[str, Any], ctx: LessonContext) -> dict[str, Any]:
         """The cleaned settings, or `ValueError` with a message fit to show the teacher."""

@@ -20,6 +20,7 @@ class InteractiveModule:
     type = "interactive"
     label = "Interactive"
     tracks_activity = True
+    stuck_needs_report = True
 
     def validate(self, settings: dict[str, Any], ctx: LessonContext) -> dict[str, Any]:
         """`{file, name}`: `file` is the sha of a stored `text/html` file; `name` (the uploaded

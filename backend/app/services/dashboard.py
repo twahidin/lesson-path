@@ -11,7 +11,7 @@ from typing import Any
 
 from app import db
 from app.modules import REGISTRY, Cell
-from app.services import answers, runs
+from app.services import answers, lessons, runs
 from app.services.members import ONLINE_WINDOW_S
 
 STUCK_AFTER_S = 300
@@ -67,10 +67,14 @@ def live(run_id: int, conn: sqlite3.Connection | None = None) -> dict[str, Any]:
             " JOIN handouts h ON h.id = b.handout_id WHERE h.lesson_id = ?",
             (run["lesson_id"],),
         ).fetchall()
-        # never the saved state itself: it can be 64 KB per student per step, every poll
+        # never the saved state itself: it can be 64 KB per student per step, every poll.
+        # `called`: the page reported something besides time on screen (work, or events that
+        # were all dropped), so its silence can mean the student is stuck.
         state_rows = conn.execute(
             "SELECT student_id, step_id, progress, score, max_score, completed_at, events,"
-            " seconds, state_json IS NOT NULL AS saved FROM step_states WHERE run_id = ?",
+            " seconds, state_json IS NOT NULL AS saved,"
+            f" ({lessons.STATE_WORK} OR dropped_events > 0) AS called"
+            " FROM step_states WHERE run_id = ?",
             (run_id,),
         ).fetchall()
         filled_rows = (
@@ -106,7 +110,7 @@ def live(run_id: int, conn: sqlite3.Connection | None = None) -> dict[str, Any]:
 
     now = _parse(db.now())
     live_now = run["status"] == "live"
-    by_position = {s["position"]: REGISTRY.get(s["type"]) for s in step_rows}
+    by_position = {s["position"]: (s["id"], REGISTRY.get(s["type"])) for s in step_rows}
     out: list[dict[str, Any]] = []
     for st in sorted(roster, key=lambda r: (r["name"].casefold(), r["id"])):
         m = members.get(st["id"])
@@ -121,12 +125,14 @@ def live(run_id: int, conn: sqlite3.Connection | None = None) -> dict[str, Any]:
         bounds = None if m["position_first"] is None else (m["position_first"], m["position_last"])
         view = runs.view_position(run, m["position"], bounds)
         done = run["stretch_first"] is not None and view == run["stretch_last"] + 1
-        module = None if done else by_position.get(view)
+        step_id, module = (None, None) if done else by_position.get(view, (None, None))
         idle_since = _parse(m["last_activity_at"] or m["joined_at"])
+        state = states.get((st["id"], step_id))
         stuck = (
             online
             and module is not None
             and module.tracks_activity
+            and (not module.stuck_needs_report or (state is not None and bool(state["called"])))
             and now - idle_since > timedelta(seconds=STUCK_AFTER_S)
         )
         opened = set(json.loads(m["opened_json"]))
