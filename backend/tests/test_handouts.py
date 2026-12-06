@@ -318,6 +318,121 @@ def test_an_exact_match_wins_over_an_earlier_half_match(ended, conn):
     assert view["report"] == []
 
 
+ALONE = [[hl("alpha")], [hl("bravo")], [hl("charlie")]]  # no text around: no context at all
+
+
+def test_blanks_with_no_context_are_told_apart_by_their_answers(ended, conn):
+    v1 = handouts.import_docx(ended.tid, ended.lid, _doc(("Words", ALONE)), "v1.docx")
+    _answer(ended.rid, ended.sid, _blank(v1, "alpha")["id"], "alpha")
+    _answer(ended.rid, ended.sid, _blank(v1, "bravo")["id"], "bravo")
+    with pytest.raises(Blocked) as e:  # bravo is gone, and it was answered
+        handouts.import_docx(ended.tid, ended.lid, _doc(("Words", [ALONE[0], ALONE[2]])), "v2.docx")
+    assert e.value.reason == (
+        "Students have answered blanks this file no longer has: “… ___ …”"
+    )
+    assert handouts.teacher_view(ended.lid) == {**v1, "blanks": [
+        {**b, "answered": int(b["answers"] != ["charlie"])} for b in v1["blanks"]
+    ]}
+
+
+def test_an_unanswered_blank_with_no_context_drops_out_by_its_answer(lesson):
+    v1 = handouts.import_docx(lesson.tid, lesson.lid, _doc(("Words", ALONE)), "v1.docx")
+    v2 = _doc(("Words", [ALONE[0], ALONE[2]]))
+    view = handouts.import_docx(lesson.tid, lesson.lid, v2, "v2.docx")
+    assert [(b["id"], b["answers"]) for b in view["blanks"]] == [
+        (_blank(v1, "alpha")["id"], ["alpha"]), (_blank(v1, "charlie")["id"], ["charlie"])
+    ]
+    assert view["report"] == ["A blank near “… ___ …” could not be carried over"]
+
+
+def test_a_renamed_section_does_not_swap_answers(ended):
+    """Both blanks read "a ___ loop repeats."; "While" is renamed and moved first, so its
+    section matches nothing, and must not take the "For" section's exact pair."""
+    def para(word):
+        return ["A ", hl(word), " loop repeats."]
+
+    v1 = handouts.import_docx(ended.tid, ended.lid, _doc(
+        ("For", [para("for")]), ("While", [para("while")])), "v1.docx")
+    old = {w: _blank(v1, w)["id"] for w in ("for", "while")}
+    for word, bid in old.items():
+        _answer(ended.rid, ended.sid, bid, word)
+    view = handouts.import_docx(ended.tid, ended.lid, _doc(
+        ("While loops", [para("while")]), ("For", [para("for")])), "v2.docx")
+    assert [(b["id"], b["answers"], b["answered"]) for b in view["blanks"]] == [
+        (old["while"], ["while"], 1), (old["for"], ["for"], 1)
+    ]
+    assert view["report"] == []
+
+
+def test_a_student_copy_keeps_each_answer_in_its_section(ended):
+    """The new file has "_____" lines (no answers to compare) and its sections swapped: the
+    section decides."""
+    v1 = handouts.import_docx(ended.tid, ended.lid, _doc(
+        ("For", [["A ", hl("for"), " loop repeats."]]),
+        ("While", [["A ", hl("while"), " loop repeats."]]),
+    ), "v1.docx")
+    old = {w: _blank(v1, w)["id"] for w in ("for", "while")}
+    for word, bid in old.items():
+        _answer(ended.rid, ended.sid, bid, word)
+    view = handouts.import_docx(ended.tid, ended.lid, _doc(
+        ("While", [["A ", "_____", " loop repeats."]]),
+        ("For", [["A ", "_____", " loop repeats."]]),
+    ), "v2.docx")
+    assert [(b["id"], b["answers"]) for b in view["blanks"]] == [
+        (old["while"], ["while"]), (old["for"], ["for"])
+    ]
+
+
+def test_answers_are_compared_with_the_old_blanks_match_case(lesson):
+    """Two blanks with no context: the first accepts "for" with match case on, the second
+    "FOR" with it off. A new "For" is the second's answer, not the first's."""
+    v1 = handouts.import_docx(lesson.tid, lesson.lid, _doc(
+        ("Words", [[hl("first")], [hl("second")]])), "v1.docx")
+    first, second = _blank(v1, "first")["id"], _blank(v1, "second")["id"]
+    _sql("UPDATE blanks SET answers_json = '[\"for\"]', match_case = 1 WHERE id = ?", first)
+    _sql("UPDATE blanks SET answers_json = '[\"FOR\"]', match_case = 0 WHERE id = ?", second)
+    view = handouts.import_docx(lesson.tid, lesson.lid, _doc(
+        ("Words", [[hl("For")]])), "v2.docx")
+    assert [(b["id"], b["answers"]) for b in view["blanks"]] == [(second, ["For"])]
+    assert view["report"] == ["A blank near “… ___ …” could not be carried over"]
+
+
+def test_a_shared_answer_settles_a_half_match(lesson):
+    """Two old blanks follow "a"; the new one also follows "a" and keeps the answer "for"."""
+    v1 = handouts.import_docx(lesson.tid, lesson.lid, _doc(("Loops", [
+        ["A ", hl("for"), " loop repeats."],
+        ["A ", hl("while"), " loop stops."],
+    ])), "v1.docx")
+    view = handouts.import_docx(lesson.tid, lesson.lid, _doc(("Loops", [
+        ["A ", hl("for"), " loop waits."],
+    ])), "v2.docx")
+    assert [(b["id"], b["answers"]) for b in view["blanks"]] == [(_blank(v1, "for")["id"], ["for"])]
+    assert view["report"] == [
+        "A blank near “…a ___ loop stops.…” could not be carried over"
+    ]
+
+
+def test_half_matches_in_matched_sections_come_first(lesson):
+    """The renamed "While loops" comes first, and its blank's only half match is the "For"
+    section's; the "For" section's own blank half-matches it too, and takes it."""
+    v1 = handouts.import_docx(lesson.tid, lesson.lid, _doc(
+        ("For", [["A ", hl("for"), " loop repeats."]]),
+        ("While", [["The ", hl("while"), " loop stops."]]),
+    ), "v1.docx")
+    old_for = _blank(v1, "for")["id"]
+    view = handouts.import_docx(lesson.tid, lesson.lid, _doc(
+        ("While loops", [["A ", hl("while"), " loop runs."]]),
+        ("For", [["A ", hl("for"), " loop goes."]]),
+    ), "v2.docx")
+    new_while, kept_for = view["blanks"]
+    assert (kept_for["id"], kept_for["answers"]) == (old_for, ["for"])
+    assert new_while["id"] not in {b["id"] for b in v1["blanks"]}
+    assert new_while["answers"] == ["while"]
+    assert view["report"] == [
+        "A blank near “…the ___ loop stops.…” could not be carried over"
+    ]
+
+
 def test_reupload_reports_what_it_could_not_carry(lesson, conn):
     v1 = handouts.import_docx(lesson.tid, lesson.lid, _doc(
         ("Counting loops", [["A ", hl("for"), " loop repeats a block."]]),
