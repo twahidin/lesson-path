@@ -50,7 +50,8 @@ test('a whole lesson: build it, lead it, follow it, stretch it, bring everyone b
     await teacher.getByLabel('Lesson title').fill('Photosynthesis')
     await teacher.getByRole('button', { name: 'Create lesson' }).click()
     await teacher.getByRole('link', { name: 'Photosynthesis' }).click()
-    await teacher.locator('input[type=file]').setInputFiles(DECK)
+    // the lesson editor has two file inputs since the Word handout: name the PowerPoint one
+    await teacher.locator('input[type=file][accept=".pptx"]').setInputFiles(DECK)
     const deck = teacher.getByRole('region', { name: 'Slides' })
     for (const n of [1, 2, 3]) await expect(deck.getByRole('img', { name: `Slide ${n}`, exact: true })).toBeVisible({ timeout: 15_000 })
 
