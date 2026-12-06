@@ -5,6 +5,7 @@ import '../../styles/console.css'
 import AccountsPage from './AccountsPage'
 import ClassesPage from './ClassesPage'
 import ClassPage from './ClassPage'
+import HandoutReview from './HandoutReview'
 import LessonEditor from './LessonEditor'
 import LessonsPage from './LessonsPage'
 import LiveNow from './LiveNow'
@@ -71,6 +72,7 @@ export const teacherRoutes: RouteObject[] = [
           { path: 'classes/:cid', element: <ClassPage /> },
           { path: 'lessons', element: <LessonsPage /> },
           { path: 'lessons/:lid', element: <LessonEditor /> },
+          { path: 'lessons/:lid/handout', element: <HandoutReview /> },
           { path: 'runs/:rid', element: <RunPage /> },
           { path: 'accounts', element: <AccountsPage /> },
         ],

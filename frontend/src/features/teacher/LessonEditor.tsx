@@ -5,6 +5,7 @@ import type { LessonDetail, Step } from '../../lib/types'
 import { MODULES, isStepType } from '../../modules/registry'
 import '../../styles/console.css'
 import DeckPanel from './DeckPanel'
+import HandoutPanel from './HandoutPanel'
 import StartPanel from './StartPanel'
 import StepsEditor, { type DraftStep } from './StepsEditor'
 
@@ -177,6 +178,11 @@ export default function LessonEditor() {
       )}
       <StartPanel lessonId={lid} unsaved={dirty} />
       <DeckPanel deck={lesson.deck} busy={uploading} error={deckError} onUpload={upload} />
+      <HandoutPanel
+        lessonId={lid}
+        handout={lesson.handout}
+        onChange={(handout) => setLesson((cur) => (cur ? { ...cur, handout } : cur))}
+      />
       <StepsEditor
         steps={draft}
         deck={lesson.deck}

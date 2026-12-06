@@ -445,3 +445,21 @@ describe('LessonEditor steps', () => {
     expect(screen.queryByText('Save your steps first')).toBeNull()
   })
 })
+
+describe('LessonEditor handout panel', () => {
+  it('shows the handout summary under the slides, and the new counts after an upload', async () => {
+    serve({ ...lessonDetail, handout: { version: 1, sections: 5, blanks: 12 } })
+    server.use(http.put(`${URL7}/handout`, () => HttpResponse.json({
+      version: 2, filename: 'a.docx', report: [],
+      sections: [{ id: 1, position: 1, heading: 'A', slides: [], blocks: [] }],
+      blanks: [],
+    })))
+    mount()
+    expect(await screen.findByText('12 blanks in 5 sections')).toBeTruthy()
+    const headings = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)
+    expect(headings.indexOf('Handout')).toBe(headings.indexOf('Slides') + 1)
+    const user = userEvent.setup()
+    await user.upload(screen.getByLabelText('Upload Word handout'), new File(['x'], 'a.docx'))
+    expect(await screen.findByText('0 blanks in 1 section')).toBeTruthy()
+  })
+})

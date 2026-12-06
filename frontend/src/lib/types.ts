@@ -81,6 +81,8 @@ export interface Step {
   settings: unknown
 }
 
+import type { HandoutSummary } from '../features/handout/types'
+
 /** `GET /api/teacher/lessons/{lid}`. */
 export interface LessonDetail {
   id: number
@@ -89,6 +91,7 @@ export interface LessonDetail {
   steps: Step[]
   problems: string[]
   module_types: { type: string; label: string }[]
+  handout: HandoutSummary | null
 }
 
 /** What `PUT /steps` accepts for one step (`id` is kept for a step that already exists). */

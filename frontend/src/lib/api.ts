@@ -1,4 +1,5 @@
 import { getToken, onUnauthorized, type Scope } from './auth'
+import type { TeacherHandout } from '../features/handout/types'
 import type {
   ClassDetail, ClassSummary, LessonDetail, LessonSummary, LiveRunRow, MemberSnapshot, RunLive,
   RunSnapshot, Step, StepInput, StudentRow, StudentState, TeacherAccount, TeacherMe,
@@ -187,6 +188,24 @@ export const api = {
       },
       putSteps: (lid: number, steps: StepInput[]) =>
         t<{ steps: Step[]; problems: string[] }>('PUT', `/api/teacher/lessons/${lid}/steps`, { steps }),
+      /** The lesson's handout (a .docx). Every write answers the teacher view. 409 during a live
+       *  run, 413 over 20 MB, 415 not a .docx, 422 with a `detail` for an unreadable file; `blank`
+       *  offsets are code points into the text run, not UTF-16 units. */
+      uploadHandout: (lid: number, file: File) => {
+        const form = new FormData()
+        form.append('file', file)
+        return t<TeacherHandout>('PUT', `/api/teacher/lessons/${lid}/handout`, form)
+      },
+      handout: (lid: number) => t<TeacherHandout>('GET', `/api/teacher/lessons/${lid}/handout`),
+      removeHandout: (lid: number) => t<void>('DELETE', `/api/teacher/lessons/${lid}/handout`),
+      setSlides: (lid: number, sectionId: number, slides: number[]) =>
+        t<TeacherHandout>('PUT', `/api/teacher/lessons/${lid}/handout/sections/${sectionId}/slides`, { slides }),
+      editBlank: (lid: number, blankId: number, patch: { answers?: string[]; match_case?: boolean }) =>
+        t<TeacherHandout>('PATCH', `/api/teacher/lessons/${lid}/handout/blanks/${blankId}`, patch),
+      makeBlank: (lid: number, at: { section_id: number; run_id: number; start: number; end: number }) =>
+        t<TeacherHandout>('POST', `/api/teacher/lessons/${lid}/handout/blanks`, at),
+      unblank: (lid: number, blankId: number) =>
+        t<TeacherHandout>('DELETE', `/api/teacher/lessons/${lid}/handout/blanks/${blankId}`),
     },
     /** The teacher's own runs. Another teacher's id answers 404. Every write answers
      *  `{run: snapshot}` (apply it at once); a refusal is 409 with a `detail` to show, a bad
