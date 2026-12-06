@@ -276,6 +276,38 @@ def test_split_highlight_is_one_blank():
     assert answers(h) == [("for loop",)]
 
 
+def test_spell_check_marks_do_not_split_a_highlight():
+    doc = DocxBuilder()
+    doc.paragraph(
+        Xml(
+            r_xml("A ")
+            + r_xml("itera", highlight="yellow")
+            + '<w:proofErr w:type="spellStart"/>'
+            + r_xml("tion", highlight="yellow")
+            + '<w:proofErr w:type="spellEnd"/>'
+            + r_xml(" step")
+        )
+    )
+    h = read(doc)
+    assert texts(h) == ["A [1] step"]
+    assert answers(h) == [("iteration",)]
+
+
+def test_a_highlight_running_into_a_hyperlink_is_one_blank():
+    doc = DocxBuilder()
+    doc.paragraph(
+        Xml(
+            r_xml("Visit ")
+            + r_xml("the ", highlight="yellow")
+            + hyperlink_xml(r_xml("Python site", highlight="yellow"))
+            + r_xml(" now")
+        )
+    )
+    h = read(doc)
+    assert texts(h) == ["Visit [1] now"]
+    assert answers(h) == [("the Python site",)]
+
+
 def test_highlight_by_shading_counts():
     doc = DocxBuilder()
     doc.paragraph(
