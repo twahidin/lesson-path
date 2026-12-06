@@ -99,7 +99,13 @@ button.stepbar-step:focus-visible { outline: 3px solid var(--accent); outline-of
 .slide-notes { display: grid; gap: 16px; }
 .slide-notes.slide-shown { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); align-items: start; }
 .slide-notes-slide .slide-img { max-height: none; }
-.slide-notes .sh { max-height: calc(100vh - 250px); max-height: calc(100dvh - 250px); min-height: 240px; }
+/* The handout scrolls inside, so the header, the steps and the bar stay on screen. */
+.slide-notes .sh { max-height: calc(100vh - 256px); max-height: calc(100dvh - 256px); min-height: 240px; }
+/* In a stretch the step's Back and Next sit below it: leave them room. */
+.learn-step:has(.learn-controls > *) .slide-notes .sh {
+  max-height: calc(100vh - 320px);
+  max-height: calc(100dvh - 320px);
+}
 @media (max-width: 800px) {
   .slide-notes.slide-shown { grid-template-columns: minmax(0, 1fr); }
 }
@@ -116,8 +122,9 @@ button.stepbar-step:focus-visible { outline: 3px solid var(--accent); outline-of
   top: 12px;
   display: flex;
   flex-direction: column;
-  max-height: calc(100vh - 24px);
-  max-height: calc(100dvh - 24px);
+  /* the header and the page's padding sit above and below it */
+  max-height: calc(100vh - 100px);
+  max-height: calc(100dvh - 100px);
   padding: 12px;
   background: var(--surface);
   border: 1px solid var(--border);
