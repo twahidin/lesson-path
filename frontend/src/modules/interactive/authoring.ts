@@ -1,14 +1,21 @@
-/** What a teacher gives whichever AI writes an interactive for them (spec §8.3, "Writing one"). */
+/** What a teacher gives whichever AI writes an interactive for them (spec §8.3, "Writing one").
+ *  It states the frame's limits (`interactives.POLICY` on the server, and a sandbox without
+ *  `allow-same-origin`): browser storage and cookies throw there, pictures come inline or from
+ *  the three CDNs, and sound only inline (`media-src data: blob:`). */
 export const AI_PARAGRAPH =
   'Write this interactive as one self-contained HTML file. You may load libraries only from ' +
   'cdnjs.cloudflare.com, cdn.jsdelivr.net or unpkg.com, and fonts from Google Fonts; it cannot ' +
-  'fetch anything or send data anywhere. The lesson platform gives the page a `lesson` object. ' +
-  'Report what the student does with it: `lesson.progress(f)` with a fraction from 0 to 1; ' +
-  '`lesson.score(points, max)`; `lesson.event(name, data)` for a notable action (a name up to 64 ' +
-  'characters, data a small JSON object under 2 KB, at most 10 a second); `lesson.complete()` when ' +
-  'the student finishes. `await lesson.save(state)` keeps a JSON object up to 64 KB for this ' +
-  'student, and `await lesson.load()` gives it back (`null` the first time), so the student can ' +
-  "come back to their work. Never ask for the student's name. The page must still work if " +
+  'fetch anything or send data anywhere. Put pictures in the file as data: URLs or load them ' +
+  'from those three sites, and put sounds in the file as data: URLs. Do not use localStorage, ' +
+  'sessionStorage, cookies or IndexedDB: in the lesson they throw an error. The lesson platform ' +
+  'gives the page a `lesson` object. Report what the student does with it: `lesson.progress(f)` ' +
+  'with a fraction from 0 to 1; `lesson.score(points, max)`; `lesson.event(name, data)` for a ' +
+  'notable action (a name up to 64 characters, data a small JSON object under 2 KB, at most 10 a ' +
+  'second); `lesson.complete()` when the student finishes. `await lesson.save(state)` keeps a ' +
+  'JSON object up to 64 KB for this student, and `await lesson.load()` gives it back (`null` the ' +
+  'first time), so the student can come back to their work: use these instead of browser ' +
+  'storage, and save when something meaningful changes (an answer checked, a part finished), ' +
+  "not on every keystroke. Never ask for the student's name. The page must still work if " +
   '`lesson` calls do nothing (opened on its own). Do not declare your own variable called `lesson`.'
 
 /** A small interactive that uses every call: a slider reports progress, a three-question check
