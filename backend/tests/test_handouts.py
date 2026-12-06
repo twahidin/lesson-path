@@ -328,7 +328,7 @@ def test_blanks_with_no_context_are_told_apart_by_their_answers(ended, conn):
     with pytest.raises(Blocked) as e:  # bravo is gone, and it was answered
         handouts.import_docx(ended.tid, ended.lid, _doc(("Words", [ALONE[0], ALONE[2]])), "v2.docx")
     assert e.value.reason == (
-        "Students have answered blanks this file no longer has: “… ___ …”"
+        "Students have answered blanks this file no longer has: “bravo”"
     )
     assert handouts.teacher_view(ended.lid) == {**v1, "blanks": [
         {**b, "answered": int(b["answers"] != ["charlie"])} for b in v1["blanks"]
@@ -342,7 +342,7 @@ def test_an_unanswered_blank_with_no_context_drops_out_by_its_answer(lesson):
     assert [(b["id"], b["answers"]) for b in view["blanks"]] == [
         (_blank(v1, "alpha")["id"], ["alpha"]), (_blank(v1, "charlie")["id"], ["charlie"])
     ]
-    assert view["report"] == ["A blank near “… ___ …” could not be carried over"]
+    assert view["report"] == ["A blank near “bravo” could not be carried over"]
 
 
 def test_a_renamed_section_does_not_swap_answers(ended):
@@ -394,7 +394,86 @@ def test_answers_are_compared_with_the_old_blanks_match_case(lesson):
     view = handouts.import_docx(lesson.tid, lesson.lid, _doc(
         ("Words", [[hl("For")]])), "v2.docx")
     assert [(b["id"], b["answers"]) for b in view["blanks"]] == [(second, ["For"])]
-    assert view["report"] == ["A blank near “… ___ …” could not be carried over"]
+    assert view["report"] == ["A blank near “for” could not be carried over"]
+
+
+def _words(*words):
+    """A section of answers each on a line of its own: blanks with no text around them."""
+    return _doc(("Words", [[hl(w)] for w in words]))
+
+
+def test_a_blank_with_no_context_carries_over_only_by_a_shared_answer(lesson):
+    """`w` is deleted and `z` put in before `y`: `z` shares no answer, so it is new."""
+    v1 = handouts.import_docx(lesson.tid, lesson.lid, _words("y", "w"), "v1.docx")
+    view = handouts.import_docx(lesson.tid, lesson.lid, _words("z", "y"), "v2.docx")
+    new_z, kept_y = view["blanks"]
+    assert (kept_y["id"], kept_y["answers"]) == (_blank(v1, "y")["id"], ["y"])
+    assert new_z["id"] not in {b["id"] for b in v1["blanks"]} and new_z["answers"] == ["z"]
+    assert view["report"] == ["A blank near “w” could not be carried over"]
+
+
+def test_an_answered_blank_with_no_context_is_not_handed_to_another(ended):
+    v1 = handouts.import_docx(ended.tid, ended.lid, _words("y", "w"), "v1.docx")
+    for word in ("y", "w"):
+        _answer(ended.rid, ended.sid, _blank(v1, word)["id"], word)
+    with pytest.raises(Blocked) as e:
+        handouts.import_docx(ended.tid, ended.lid, _words("z", "y"), "v2.docx")
+    assert e.value.reason == "Students have answered blanks this file no longer has: “w”"
+    assert handouts.teacher_view(ended.lid)["version"] == 1
+
+
+def test_a_blank_with_text_on_one_side_still_carries_without_a_shared_answer(lesson):
+    """The text before it and its answer were both retyped; nothing comes after it, as before."""
+    v1 = handouts.import_docx(lesson.tid, lesson.lid, _doc(("Range", [
+        ["Range(3) give ", hl("0 1 2")],
+        ["A ", hl("for"), " loop repeats."],
+    ])), "v1.docx")
+    view = handouts.import_docx(lesson.tid, lesson.lid, _doc(("Range", [
+        ["Range(3) gives ", hl("0, 1 and 2")],
+        ["A ", hl("for"), " loop repeats."],
+    ])), "v2.docx")
+    assert view["blanks"][0]["id"] == _blank(v1, "0 1 2")["id"]
+    assert view["blanks"][0]["answers"] == ["0, 1 and 2", "0 1 2"]
+    assert view["report"] == []
+
+
+def test_a_blank_with_no_context_and_no_answer_is_named_by_a_line(lesson):
+    handouts.import_docx(lesson.tid, lesson.lid, _doc(("Words", [["_____"]])), "v1.docx")
+    v2 = _doc(("Words", [["A ", hl("for"), " loop."]]))
+    view = handouts.import_docx(lesson.tid, lesson.lid, v2, "v2.docx")
+    assert view["report"] == ["A blank near “___” could not be carried over"]
+
+
+def test_shared_answers_are_paired_before_the_rest_in_an_exact_stage(lesson):
+    """Every blank reads "a ___ loop."; `until` comes first and shares nothing, so it must not
+    take old `for` before the new `for` gets its turn."""
+    def doc(*words):
+        return _doc(("Loops", [["A ", hl(w), " loop."] for w in words]))
+
+    v1 = handouts.import_docx(lesson.tid, lesson.lid, doc("for", "while"), "v1.docx")
+    view = handouts.import_docx(lesson.tid, lesson.lid, doc("until", "for"), "v2.docx")
+    until, kept_for = view["blanks"]
+    assert (kept_for["id"], kept_for["answers"]) == (_blank(v1, "for")["id"], ["for"])
+    assert (until["id"], until["answers"]) == (_blank(v1, "while")["id"], ["until", "while"])
+
+
+def test_shared_answers_are_paired_before_the_rest_in_a_half_stage(lesson):
+    """New `r` half-matches only old `p` (by the text after it) and shares nothing; new `p`
+    half-matches old `p` and old `q` (by the text before it) and shares `p`: it takes old `p`."""
+    v1 = handouts.import_docx(lesson.tid, lesson.lid, _doc(("Words", [
+        ["Old ", hl("p"), " ends here."],
+        ["Old ", hl("q"), " stops now."],
+    ])), "v1.docx")
+    view = handouts.import_docx(lesson.tid, lesson.lid, _doc(("Words", [
+        ["New ", hl("r"), " ends here."],
+        ["Old ", hl("p"), " goes on."],
+    ])), "v2.docx")
+    new_r, kept_p = view["blanks"]
+    assert (kept_p["id"], kept_p["answers"]) == (_blank(v1, "p")["id"], ["p"])
+    assert new_r["id"] not in {b["id"] for b in v1["blanks"]} and new_r["answers"] == ["r"]
+    assert view["report"] == [
+        "A blank near “…old ___ stops now.…” could not be carried over"
+    ]
 
 
 def test_a_shared_answer_settles_a_half_match(lesson):

@@ -127,7 +127,13 @@ def _merged(
 
 
 def _near(blank: sqlite3.Row) -> str:
-    return f"“…{blank['before_text']} ___ {blank['after_text']}…”"
+    """How a refusal or a report names an old blank: by the text around it, or by its first
+    answer when it has none (a line of its own, say)."""
+    before, after = blank["before_text"], blank["after_text"]
+    if before or after:
+        return f"“…{before} ___ {after}…”"
+    found = json.loads(blank["answers_json"])
+    return f"“{found[0]}”" if found else "“___”"
 
 
 def _slides_note(heading: str) -> str:
@@ -228,20 +234,27 @@ def _match_sections(old: list[str], new: list[str]) -> list[int | None]:
 
 
 # The stages of matching a blank, in order: (exact, within the matching section). Each stage runs
-# over every new blank still unmatched, in reading order, before the next one starts.
+# twice over every new blank still unmatched, in reading order, before the next one starts:
+# first taking only old blanks that share an answer with it, then any (`_pick`).
 _STAGES = ((True, True), (True, False), (False, True), (False, False))
 
 
 def _pick(
-    blank: ReadBlank, place: list[int], old: dict[int, sqlite3.Row], *, exact: bool
+    blank: ReadBlank,
+    place: list[int],
+    old: dict[int, sqlite3.Row],
+    *,
+    exact: bool,
+    shared_only: bool,
 ) -> int | None:
     """The old blank in `place` that `blank` carries on, or None.
 
     Exact: the first with the same text before and after `blank`. Half: the only one with the
-    same text before or the same text after. Either way, old blanks that already accept one of
-    `blank`'s answers come first (compared by `normalise`, with the old blank's match case): an
-    exact match takes the first of those, and a half match the only one, before falling back
-    to all the candidates."""
+    same text before or the same text after. Old blanks that already accept one of `blank`'s
+    answers (compared by `normalise`, with the old blank's match case) come first: an exact
+    match takes the first of those, and a half match the only one, before falling back to all
+    the candidates. With `shared_only` there is no falling back; without it, a blank with no
+    text around it matches nothing, since only a shared answer can tell such blanks apart."""
 
     def fits(row: sqlite3.Row) -> bool:
         same_before = row["before_text"] == blank.before
@@ -255,6 +268,10 @@ def _pick(
 
     candidates = [o for o in place if fits(old[o])]
     sharing = [o for o in candidates if shares(old[o])]
+    if shared_only:
+        candidates = sharing
+    elif not (blank.before or blank.after):
+        return None
     if exact:
         return (sharing or candidates)[0] if candidates else None
     if len(sharing) == 1:
@@ -292,24 +309,27 @@ def _replace(
     # 1. sections, by heading
     carried = _match_sections([s["heading"] for s in old_sections], [h for h, _ in sections])
 
-    # 2. blanks, in stages (`_STAGES`): exact matches before half matches, and within the
-    # matching section before anywhere, so an earlier blank never takes a later one's better pair
+    # 2. blanks, in stages (`_STAGES`): exact matches before half matches, within the matching
+    # section before anywhere, and a shared answer before none, so an earlier blank never takes
+    # a later one's better pair
     where = {key: i for i, (_, blocks) in enumerate(sections) for key in _blank_refs(blocks)}
     matched: dict[int, int] = {}  # new blank key -> old blank id
     for exact, in_section in _STAGES:
-        for blank in blanks:
-            if blank.key in matched:
-                continue
-            place = unused
-            if in_section:
-                match = carried[where[blank.key]]
-                if match is None:  # its section is new: it waits for the stage after
+        for shared_only in (True, False):
+            for blank in blanks:
+                if blank.key in matched:
                     continue
-                place = [o for o in unused if old[o]["section_id"] == old_sections[match]["id"]]
-            found = _pick(blank, place, old, exact=exact)
-            if found is not None:
-                matched[blank.key] = found
-                unused.remove(found)
+                place = unused
+                if in_section:
+                    match = carried[where[blank.key]]
+                    if match is None:  # its section is new: it waits for the stage after
+                        continue
+                    section_id = old_sections[match]["id"]
+                    place = [o for o in unused if old[o]["section_id"] == section_id]
+                found = _pick(blank, place, old, exact=exact, shared_only=shared_only)
+                if found is not None:
+                    matched[blank.key] = found
+                    unused.remove(found)
 
     report: list[str] = []
     planned: list[_Planned] = []
