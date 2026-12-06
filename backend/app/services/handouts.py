@@ -254,7 +254,8 @@ def _pick(
     answers (compared by `normalise`, with the old blank's match case) come first: an exact
     match takes the first of those, and a half match the only one, before falling back to all
     the candidates. With `shared_only` there is no falling back; without it, a blank with no
-    text around it matches nothing, since only a shared answer can tell such blanks apart."""
+    text around it, new or old, matches nothing, since only a shared answer can tell such blanks
+    apart."""
 
     def fits(row: sqlite3.Row) -> bool:
         same_before = row["before_text"] == blank.before
@@ -267,11 +268,13 @@ def _pick(
         return any(answers.normalise(a, match_case) in accepted for a in blank.answers)
 
     candidates = [o for o in place if fits(old[o])]
+    if not shared_only:  # with no text around it, a blank, new or old, needs a shared answer
+        if not (blank.before or blank.after):
+            return None
+        candidates = [o for o in candidates if old[o]["before_text"] or old[o]["after_text"]]
     sharing = [o for o in candidates if shares(old[o])]
     if shared_only:
         candidates = sharing
-    elif not (blank.before or blank.after):
-        return None
     if exact:
         return (sharing or candidates)[0] if candidates else None
     if len(sharing) == 1:

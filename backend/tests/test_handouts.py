@@ -437,6 +437,26 @@ def test_a_blank_with_text_on_one_side_still_carries_without_a_shared_answer(les
     assert view["report"] == []
 
 
+NAMED_CHARLIE = (("Words", [["Name ", hl("charlie")]]),)  # nothing after it, like a lone blank
+
+
+def test_an_old_blank_with_no_context_is_not_taken_by_its_empty_side(ended):
+    v1 = handouts.import_docx(ended.tid, ended.lid, _words("bravo"), "v1.docx")
+    _answer(ended.rid, ended.sid, _blank(v1, "bravo")["id"], "bravo")
+    with pytest.raises(Blocked) as e:
+        handouts.import_docx(ended.tid, ended.lid, _doc(*NAMED_CHARLIE), "v2.docx")
+    assert e.value.reason == "Students have answered blanks this file no longer has: “bravo”"
+    assert handouts.teacher_view(ended.lid)["version"] == 1
+
+
+def test_an_unanswered_old_blank_with_no_context_drops_out(lesson):
+    v1 = handouts.import_docx(lesson.tid, lesson.lid, _words("bravo"), "v1.docx")
+    view = handouts.import_docx(lesson.tid, lesson.lid, _doc(*NAMED_CHARLIE), "v2.docx")
+    (charlie,) = view["blanks"]
+    assert charlie["id"] != _blank(v1, "bravo")["id"] and charlie["answers"] == ["charlie"]
+    assert view["report"] == ["A blank near “bravo” could not be carried over"]
+
+
 def test_a_blank_with_no_context_and_no_answer_is_named_by_a_line(lesson):
     handouts.import_docx(lesson.tid, lesson.lid, _doc(("Words", [["_____"]])), "v1.docx")
     v2 = _doc(("Words", [["A ", hl("for"), " loop."]]))
