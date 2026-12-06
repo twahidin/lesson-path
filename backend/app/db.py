@@ -45,6 +45,20 @@ def connect() -> sqlite3.Connection:
     return conn
 
 
+@contextmanager
+def reading(conn: sqlite3.Connection | None = None) -> Iterator[sqlite3.Connection]:
+    """A connection for reads: the caller's when given (left open), else a fresh one closed on
+    exit. Lets a poll read everything on one connection."""
+    if conn is not None:
+        yield conn
+        return
+    own = connect()
+    try:
+        yield own
+    finally:
+        own.close()
+
+
 # One process owns the database (one uvicorn worker, one replica), so writers are queued here,
 # in Python, before they ask SQLite for its writer lock. SQLite's own busy handler makes a
 # waiting writer sleep and retry (1, 2, 5 ... 100 ms): with the thread pool and 24 job threads

@@ -7,7 +7,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from app.api.deps import get_teacher
+from app.api.deps import Reads, get_teacher
 from app import db
 from app.modules import REGISTRY
 from app.services import answers, dashboard, decks, runs, snapshot, timers
@@ -46,9 +46,9 @@ class SecondsIn(BaseModel):
     seconds: int
 
 
-def _owned(tid: int, rid: int) -> Any:
+def _owned(tid: int, rid: int, conn: Any = None) -> Any:
     try:
-        return runs.get_owned(tid, rid)
+        return runs.get_owned(tid, rid, conn)
     except LookupError:
         raise HTTPException(status_code=404, detail="run not found") from None
 
@@ -82,16 +82,16 @@ def list_runs(tid: Teacher, live: int = 0) -> list[dict[str, Any]]:
 
 
 @router.get("/{rid}/live")
-def live(rid: int, tid: Teacher, rev: int = -1) -> dict[str, Any]:
+def live(rid: int, tid: Teacher, rc: Reads, rev: int = -1) -> dict[str, Any]:
     """The console's poll: `run` only when its revision differs from `rev`, the dashboard every
     time (online status moves with the clock). 200 for an ended run too."""
-    _owned(tid, rid)
+    _owned(tid, rid, rc())
     try:
-        snap = snapshot.run(rid)
+        snap = snapshot.run(rid, rc())
         body: dict[str, Any] = {"server_time": db.now()}
         if snap["rev"] != rev:
             body["run"] = snap
-        body["dashboard"] = dashboard.live(rid)
+        body["dashboard"] = dashboard.live(rid, rc())
     except LookupError:
         raise HTTPException(status_code=404, detail="run not found") from None
     return body

@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field, StrictBool, StrictFloat, StrictInt, StrictStr
 
 from app import db
-from app.api.deps import Student, get_student
+from app.api.deps import Reads, Student, get_student
 from app.core.errors import Blocked
 from app.services import answers, classes, members, runs, snapshot, step_states
 
@@ -95,25 +95,25 @@ def _writable_run_id(student: Student) -> int:
 
 @router.get("/state")
 def state(
-    student: Me, run_rev: Annotated[int, Query()] = -1, me_rev: Annotated[int, Query()] = -1
+    student: Me, rc: Reads, run_rev: Annotated[int, Query()] = -1, me_rev: Annotated[int, Query()] = -1
 ) -> dict[str, Any]:
     """Always 200. `run` and `me` ride along only when their revision differs from the one the
     device already holds, so an unchanged poll is a few indexed reads and a short body."""
     out: dict[str, Any] = {
         "server_time": db.now(),
-        "class_name": classes.name_of(student.class_id),
+        "class_name": classes.name_of(student.class_id, rc()),
         "run_id": None,
     }
-    live = runs.live_for_class(student.class_id)
+    live = runs.live_for_class(student.class_id, rc())
     if live is None:
         return out
     run_id = int(live["id"])
     out["run_id"] = run_id
-    members.touch(run_id, student.id)
-    snap = snapshot.run(run_id)
+    members.touch(run_id, student.id, rc())
+    snap = snapshot.run(run_id, rc())
     if snap["rev"] != run_rev:
         out["run"] = snap
-    mine = members.snapshot(run_id, student.id)
+    mine = members.snapshot(run_id, student.id, rc())
     if mine["rev"] != me_rev:
         out["me"] = mine
     return out

@@ -103,11 +103,8 @@ def by_code(code: str) -> sqlite3.Row | None:
         conn.close()
 
 
-def name_of(class_id: int) -> str | None:
+def name_of(class_id: int, conn: sqlite3.Connection | None = None) -> str | None:
     """The class's name, or None when it does not exist. One primary-key read, for the poll."""
-    conn = db.connect()
-    try:
-        row = conn.execute("SELECT name FROM classes WHERE id = ?", (class_id,)).fetchone()
-    finally:
-        conn.close()
+    with db.reading(conn) as c:
+        row = c.execute("SELECT name FROM classes WHERE id = ?", (class_id,)).fetchone()
     return None if row is None else row["name"]

@@ -45,10 +45,9 @@ def cell(state: sqlite3.Row | None, opened: bool) -> Cell:
             "max": state["max_score"], "seconds": state["seconds"]}
 
 
-def live(run_id: int) -> dict[str, Any]:
+def live(run_id: int, conn: sqlite3.Connection | None = None) -> dict[str, Any]:
     """`{students, steps, online, of, notes}`. LookupError when the run does not exist."""
-    conn = db.connect()
-    try:
+    with db.reading(conn) as conn:
         run = conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
         if run is None:
             raise LookupError(f"run {run_id} does not exist")
@@ -83,8 +82,6 @@ def live(run_id: int) -> dict[str, Any]:
             if blank_rows
             else []
         )
-    finally:
-        conn.close()
 
     has_handout = bool(blank_rows)
     blanks = {

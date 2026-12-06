@@ -83,19 +83,18 @@ def start(teacher_id: int, lesson_id: int, class_id: int) -> int:
         return int(cur.lastrowid)  # type: ignore[arg-type]
 
 
-def get_owned(teacher_id: int, run_id: int) -> sqlite3.Row:
+def get_owned(
+    teacher_id: int, run_id: int, conn: sqlite3.Connection | None = None
+) -> sqlite3.Row:
     """The run row, or LookupError when it is missing or its lesson or class is not the
     teacher's."""
-    conn = db.connect()
-    try:
-        row = conn.execute(
+    with db.reading(conn) as c:
+        row = c.execute(
             "SELECT r.* FROM runs r JOIN lessons l ON l.id = r.lesson_id"
             " JOIN classes c ON c.id = r.class_id"
             " WHERE r.id = ? AND l.teacher_id = ? AND c.teacher_id = ?",
             (run_id, teacher_id, teacher_id),
         ).fetchone()
-    finally:
-        conn.close()
     if row is None:
         raise LookupError(f"run {run_id} not found")
     return row
@@ -118,14 +117,11 @@ def list_for(teacher_id: int, *, live_only: bool = False) -> list[dict[str, Any]
     return [dict(r) for r in rows]
 
 
-def live_for_class(class_id: int) -> sqlite3.Row | None:
-    conn = db.connect()
-    try:
-        return conn.execute(
+def live_for_class(class_id: int, conn: sqlite3.Connection | None = None) -> sqlite3.Row | None:
+    with db.reading(conn) as c:
+        return c.execute(
             "SELECT * FROM runs WHERE class_id = ? AND status = 'live'", (class_id,)
         ).fetchone()
-    finally:
-        conn.close()
 
 
 def past_grace(stamp: str | None, now: str) -> bool:

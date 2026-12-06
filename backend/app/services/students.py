@@ -122,12 +122,9 @@ def list_for(class_id: int) -> list[dict[str, Any]]:
     return out
 
 
-def get(student_id: int) -> sqlite3.Row | None:
-    conn = db.connect()
-    try:
-        return conn.execute("SELECT * FROM students WHERE id = ?", (student_id,)).fetchone()
-    finally:
-        conn.close()
+def get(student_id: int, conn: sqlite3.Connection | None = None) -> sqlite3.Row | None:
+    with db.reading(conn) as c:
+        return c.execute("SELECT * FROM students WHERE id = ?", (student_id,)).fetchone()
 
 
 @dataclass(frozen=True)

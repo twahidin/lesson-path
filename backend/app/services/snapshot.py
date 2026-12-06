@@ -63,20 +63,17 @@ def _build(conn: sqlite3.Connection, run_id: int) -> dict[str, Any]:
     }
 
 
-def run(run_id: int) -> dict[str, Any]:
-    """The run's snapshot. LookupError when it does not exist."""
-    conn = db.connect()
-    try:
-        row = conn.execute("SELECT rev, started_at FROM runs WHERE id = ?", (run_id,)).fetchone()
+def run(run_id: int, conn: sqlite3.Connection | None = None) -> dict[str, Any]:
+    """The run's snapshot. LookupError when it does not exist. Reads on `conn` when given."""
+    with db.reading(conn) as c:
+        row = c.execute("SELECT rev, started_at FROM runs WHERE id = ?", (run_id,)).fetchone()
         if row is None:
             _cache.pop(run_id, None)
             raise LookupError(f"run {run_id} does not exist")
         hit = _cache.get(run_id)
         if hit is not None and hit[0] == row["rev"] and hit[1] == row["started_at"]:
             return hit[2]
-        built = _build(conn, run_id)
+        built = _build(c, run_id)
         # keyed by the revision the build itself read, which a concurrent write may have moved on
         _cache[run_id] = (built["rev"], built.pop("started_at"), built)
         return built
-    finally:
-        conn.close()

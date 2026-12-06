@@ -46,16 +46,13 @@ def issue(scope: Scope, subject_id: int) -> str:
     return token
 
 
-def resolve(token: str, scope: Scope) -> int | None:
-    """The subject id for a live session of this scope, else None."""
-    conn = db.connect()
-    try:
-        row = conn.execute(
+def resolve(token: str, scope: Scope, conn: sqlite3.Connection | None = None) -> int | None:
+    """The subject id for a live session of this scope, else None. Reads on `conn` when given."""
+    with db.reading(conn) as c:
+        row = c.execute(
             "SELECT subject_id, expires_at FROM sessions WHERE token_hash = ? AND scope = ?",
             (security.hash_token(token), scope),
         ).fetchone()
-    finally:
-        conn.close()
     if row is None or _parse(row["expires_at"]) <= _parse(db.now()):
         return None
     return row["subject_id"]

@@ -38,17 +38,14 @@ def join(conn: sqlite3.Connection, run_id: int, student_id: int) -> None:
     )
 
 
-def touch(run_id: int, student_id: int) -> None:
+def touch(run_id: int, student_id: int, conn: sqlite3.Connection | None = None) -> None:
     """Record that the student is here now: insert their row on first sight, else rewrite
     `last_seen_at` when it is `HEARTBEAT_MIN_INTERVAL_S` old or more. Never bumps a revision."""
-    conn = db.connect()
-    try:
-        row = conn.execute(
+    with db.reading(conn) as c:
+        row = c.execute(
             "SELECT last_seen_at FROM run_members WHERE run_id = ? AND student_id = ?",
             (run_id, student_id),
         ).fetchone()
-    finally:
-        conn.close()
     if row is not None:
         age = _parse(db.now()) - _parse(row["last_seen_at"])
         if age < timedelta(seconds=HEARTBEAT_MIN_INTERVAL_S):
@@ -115,18 +112,17 @@ def opened(run_id: int, student_id: int, step_id: int) -> None:
         )
 
 
-def snapshot(run_id: int, student_id: int) -> dict[str, Any]:
+def snapshot(
+    run_id: int, student_id: int, conn: sqlite3.Connection | None = None
+) -> dict[str, Any]:
     """`{rev, position, bounds, opened}`; `bounds` is the `[first, last]` of the stretch the
     position was saved under. A student with no row yet is `{0, None, None, []}`."""
-    conn = db.connect()
-    try:
-        row = conn.execute(
+    with db.reading(conn) as c:
+        row = c.execute(
             "SELECT rev, position, position_first, position_last, opened_json FROM run_members"
             " WHERE run_id = ? AND student_id = ?",
             (run_id, student_id),
         ).fetchone()
-    finally:
-        conn.close()
     if row is None:
         return {"rev": 0, "position": None, "bounds": None, "opened": []}
     bounds = None if row["position_first"] is None else [row["position_first"], row["position_last"]]

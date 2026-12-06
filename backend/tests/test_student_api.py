@@ -739,3 +739,51 @@ def test_the_query_and_body_check_can_fail():
         f"POST {BASE}/nested body class_id",
         f"POST {BASE}/optional body class_id",
     ]
+
+
+def _count_connects(monkeypatch):
+    from app import db
+
+    real = db.connect
+    calls = []
+
+    def counting():
+        calls.append(1)
+        return real()
+
+    monkeypatch.setattr(db, "connect", counting)
+    return calls
+
+
+def test_unchanged_poll_opens_at_most_two_connections(me, world, monkeypatch):
+    first = _state(me).json()
+    rr, mr = first["run"]["rev"], first["me"]["rev"]
+    calls = _count_connects(monkeypatch)
+    assert _state(me, rr, mr).status_code == 200  # heartbeat not due: reads only
+    assert len(calls) <= 2, f"{len(calls)} connections for one unchanged poll"
+
+
+def test_unchanged_poll_with_heartbeat_due_opens_at_most_two_connections(me, world, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from app import db
+
+    first = _state(me).json()
+    rr, mr = first["run"]["rev"], first["me"]["rev"]
+    later = datetime.now(UTC) + timedelta(seconds=6)
+    db.set_clock(lambda: later.isoformat(timespec="milliseconds").replace("+00:00", "Z"))
+    calls = _count_connects(monkeypatch)
+    assert _state(me, rr, mr).status_code == 200
+    assert len(calls) <= 2, f"{len(calls)} connections for one poll with a heartbeat"
+
+
+def test_teacher_live_poll_opens_at_most_two_connections(client, world, monkeypatch):
+    rid = world.rid
+    login = client.post("/api/teacher/login", json={"username": "t1", "password": "pw"})
+    client.headers["Authorization"] = f"Bearer {login.json()['token']}"
+    first = client.get(f"/api/teacher/runs/{rid}/live")
+    assert first.status_code == 200
+    calls = _count_connects(monkeypatch)
+    again = client.get(f"/api/teacher/runs/{rid}/live", params={"rev": first.json()["run"]["rev"]})
+    assert again.status_code == 200
+    assert len(calls) <= 2, f"{len(calls)} connections for one live poll"
