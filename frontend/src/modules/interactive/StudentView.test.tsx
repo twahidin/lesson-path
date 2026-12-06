@@ -36,10 +36,14 @@ beforeEach(() => {
   // Answers anything the page's reporter sends; a test that needs another answer overrides it.
   seen = recordAll()
 })
+const setVisibility = (value: 'visible' | 'hidden') =>
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value })
+
 afterEach(async () => {
   // Unmounting disposes the reporter, which may send what it holds: let it land while the
   // handlers above still answer.
   cleanup()
+  setVisibility('visible')
   await settle()
 })
 
@@ -180,6 +184,12 @@ describe('interactive StudentView', () => {
     ['the frame goes away', (view: ReturnType<typeof render>) => view.unmount()],
     ['the step turns to review', (view: ReturnType<typeof render>) =>
       view.rerender(<StudentView step={step} run={run({ current_step: 1 })} following access="review" />)],
+    // An iPad with its cover closed suspends timers: the save must not wait for the wake.
+    ['the page is hidden', () => {
+      setVisibility('hidden')
+      document.dispatchEvent(new Event('visibilitychange'))
+    }],
+    ['the page goes away (pagehide)', () => { window.dispatchEvent(new Event('pagehide')) }],
   ])('a save waiting its turn is sent at once when %s', async (_, leave) => {
     const bodies: unknown[] = []
     server.use(http.post(`${ORIGIN}/api/student/steps/save`, async ({ request }) => {

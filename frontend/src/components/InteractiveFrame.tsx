@@ -115,12 +115,22 @@ export default function InteractiveFrame({ file, title, mode, stepId }: Props) {
 
   // A layout effect, like the bridge's: no call the page makes once it is attached finds no
   // reporter, and a turn to review (or the frame going away) sends what was held, and a save
-  // waiting its turn, in the same commit.
+  // waiting its turn, in the same commit. A save waiting its turn also goes at once when the
+  // page is hidden or goes away, as the reporter's and the handout's do: an iPad with its cover
+  // closed suspends timers, so its turn could come after the lesson's grace, or never. No
+  // `keepalive` (unlike those two): the browser's 64 KB keepalive budget is shared with them on
+  // the same pagehide, and a state of up to 64 KB could make it refuse the request outright.
   useLayoutEffect(() => {
     if (mode !== 'live') return
     const r = createReporter(stepId)
     reporter.current = r
+    const onPageHide = () => saves.flush()
+    const onVisibility = () => { if (document.visibilityState === 'hidden') saves.flush() }
+    window.addEventListener('pagehide', onPageHide)
+    document.addEventListener('visibilitychange', onVisibility)
     return () => {
+      window.removeEventListener('pagehide', onPageHide)
+      document.removeEventListener('visibilitychange', onVisibility)
       if (reporter.current === r) reporter.current = null
       r.dispose()
       saves.flush()
