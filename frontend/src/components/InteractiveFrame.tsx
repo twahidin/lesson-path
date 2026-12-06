@@ -60,6 +60,36 @@ function singleFlight(write: (state: unknown) => Promise<void>): (state: unknown
   })
 }
 
+/** Loads share one request: a load made while one is in flight takes that one's answer (its
+ *  value or its refusal), unless a save was sent after it started (`writes()` moved). Then one
+ *  follow-up request, shared by every such load, goes once the first settles. So a page that
+ *  loads in a loop costs at most two requests at a time, and every call is answered. */
+function sharedLoad(read: () => Promise<unknown>, writes: () => number): () => Promise<unknown> {
+  let current: { since: number; result: Promise<unknown> } | null = null
+  let next: Promise<unknown> | null = null
+  const start = () => {
+    let result: Promise<unknown>
+    try {
+      result = read()
+    } catch (e) {
+      result = Promise.reject(e)
+    }
+    const entry = { since: writes(), result }
+    current = entry
+    result.finally(() => { if (current === entry) current = null }).catch(() => undefined)
+    return result
+  }
+  return () => {
+    if (!current) return start()
+    if (current.since === writes()) return current.result
+    next ??= current.result.catch(() => undefined).then(() => {
+      next = null
+      return start()
+    })
+    return next
+  }
+}
+
 async function liveSave(stepId: number, state: unknown): Promise<void> {
   try {
     await api.student.save(stepId, state)
@@ -90,7 +120,10 @@ export default function InteractiveFrame({ file, title, mode, stepId }: Props) {
   // One handlers object for the frame's life; each call reads the mode it is made in.
   const [handlers] = useState<LessonHandlers>(() => {
     let memory: unknown = null
+    // Saves sent so far: a load that started before the latest one may not have it.
+    let writes = 0
     const save = singleFlight((state) => liveSave(now.current.stepId, state))
+    const load = sharedLoad(() => serverLoad(now.current.stepId), () => writes)
     return {
       progress: (v) => reporter.current?.progress(v),
       score: (points, max) => reporter.current?.score(points, max),
@@ -101,12 +134,10 @@ export default function InteractiveFrame({ file, title, mode, stepId }: Props) {
         const { mode: m } = now.current
         if (m === 'preview') { memory = state; return Promise.resolve() }
         if (m === 'review') return Promise.resolve()
+        writes += 1
         return save(state)
       },
-      load: () => {
-        const { mode: m, stepId: id } = now.current
-        return m === 'preview' ? Promise.resolve(memory) : serverLoad(id)
-      },
+      load: () => (now.current.mode === 'preview' ? Promise.resolve(memory) : load()),
     }
   })
 

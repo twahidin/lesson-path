@@ -154,6 +154,81 @@ describe('interactive StudentView', () => {
     expect(post.mock.calls.every(([m]) => (m as { ok: boolean }).ok)).toBe(true)
   })
 
+  it.each([
+    ['live', 'open', 0],
+    ['review', 'review', 1],
+] as const)('%s, a burst of 20 loads makes one request, and all 20 are answered with the state', async (_, access, current) => {
+    let loads = 0
+    let open!: () => void
+    const gate = new Promise<void>((r) => { open = r })
+    server.use(http.post(`${ORIGIN}/api/student/steps/load`, async () => {
+      loads += 1
+      await gate
+      return HttpResponse.json({ state: { answers: ['90'] } })
+    }))
+    render(<StudentView step={step} run={run({ current_step: current })} following={access === 'open'} access={access} />)
+    const { post, send } = wire(frame())
+    for (let i = 0; i < 20; i += 1) send({ tlp: 1, id: `l-${i}`, call: 'load' })
+    await waitFor(() => expect(loads).toBe(1))
+    open()
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(20))
+    expect(post.mock.calls.map(([m]) => m)).toEqual(Array.from({ length: 20 }, (_, i) => (
+      { tlp: 1, id: `l-${i}`, ok: true, value: { answers: ['90'] } })))
+    await settle()
+    expect(loads).toBe(1)
+  })
+
+  it('live, a load made after a save waits for one follow-up request, shared, rather than the older answer', async () => {
+    const answers = [{ v: 1 }, { v: 2 }]
+    let loads = 0
+    let open!: () => void
+    const gate = new Promise<void>((r) => { open = r })
+    server.use(http.post(`${ORIGIN}/api/student/steps/load`, async () => {
+      const state = answers[loads]
+      loads += 1
+      if (loads === 1) await gate
+      return HttpResponse.json({ state })
+    }))
+    render(<StudentView step={step} run={run()} following access="open" />)
+    const { post, send } = wire(frame())
+    send({ tlp: 1, id: 'before', call: 'load' })
+    await waitFor(() => expect(loads).toBe(1))
+    send({ tlp: 1, id: 'save', call: 'save', state: { v: 2 } })
+    send({ tlp: 1, id: 'after-1', call: 'load' })
+    send({ tlp: 1, id: 'after-2', call: 'load' })
+    open()
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(4))
+    const byId = Object.fromEntries(post.mock.calls.map(([m]) => [(m as { id: string }).id, m]))
+    expect(byId.before).toEqual({ tlp: 1, id: 'before', ok: true, value: { v: 1 } })
+    expect(byId['after-1']).toEqual({ tlp: 1, id: 'after-1', ok: true, value: { v: 2 } })
+    expect(byId['after-2']).toEqual({ tlp: 1, id: 'after-2', ok: true, value: { v: 2 } })
+    await settle()
+    expect(loads).toBe(2)
+  })
+
+  it('a failed load is answered to every page call that shared it, and the next load asks again', async () => {
+    let loads = 0
+    server.use(http.post(`${ORIGIN}/api/student/steps/load`, () => {
+      loads += 1
+      return loads === 1
+        ? HttpResponse.json({ detail: "That step isn't open right now" }, { status: 409 })
+        : HttpResponse.json({ state: { ok: 1 } })
+    }))
+    render(<StudentView step={step} run={run()} following access="open" />)
+    const { post, send } = wire(frame())
+    send({ tlp: 1, id: 'f-1', call: 'load' })
+    send({ tlp: 1, id: 'f-2', call: 'load' })
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
+    expect(post.mock.calls.map(([m]) => m)).toEqual([
+      { tlp: 1, id: 'f-1', ok: false, error: "That step isn't open right now" },
+      { tlp: 1, id: 'f-2', ok: false, error: "That step isn't open right now" },
+    ])
+    send({ tlp: 1, id: 'f-3', call: 'load' })
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(3))
+    expect(post).toHaveBeenLastCalledWith({ tlp: 1, id: 'f-3', ok: true, value: { ok: 1 } }, '*')
+    expect(loads).toBe(2)
+  })
+
   it('a step turning from live to review first sends what it held, with keepalive, and keeps the page', async () => {
     const view = render(<StudentView step={step} run={run()} following access="open" />)
     const before = frame()
