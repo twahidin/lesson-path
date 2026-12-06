@@ -64,6 +64,29 @@ switches on a type name; an unknown stored type answers 500, so never rename or 
 has shipped. The front end mirrors the list in `src/modules/registry.tsx`
 (`registry.test.ts` fails when they differ).
 
+## Handouts, answers and interactives
+
+- `services/docx_reader.py` turns a `.docx` into sections of `blocks` (highlight or run shading
+  marks a blank); `handouts.py` stores them and re-matches blanks on a re-upload (four stages,
+  shared answer first; a blank with no context carries only by a shared answer); `answers.py`
+  saves and marks a student's blanks. **Answers are never in `blocks` nor in the snapshot**
+  (`tests/test_secrecy.py`); release hands them over.
+- Blank saves and interactive reports never bump `runs.rev` / `run_members.rev`; release does.
+  Late writes get 10 s of grace after release or end. Interactive writes accept `open` or
+  `review`, refuse `locked`, and only interactive steps take reports.
+- **Strict edits:** nothing holding student work is deleted; the foreign keys from work to steps
+  and blanks have no `ON DELETE`, so a delete of such a row fails instead of cascading.
+- `GET /api/interactives/{sha}` needs no token (a frame cannot send one; the 64-hex hash is the
+  capability), answers with `interactives.POLICY` (CSP `sandbox`, `connect-src 'none'`, CDN
+  allow-list) and the `window.lesson` runtime (`lesson_runtime.inject`). `step_states`
+  (`0007`) keeps each student's last score, progress, done, time on screen, saved state and
+  events per step.
+- **The poll reads on one request-scoped connection** (`ReadConn`, `app/api/deps.py`): keep any
+  new poll read on it.
+- `scripts/seed_demo.py` and `scripts/loadtest_poll.py` (usage in their docstrings; numbers in
+  `docs/verification/2026-12-plan-2-load.md`); `scripts/make_e2e_handout.py` rebuilds
+  `frontend/e2e/fixtures/handout.docx`. Deploying: `docs/deployment.md`.
+
 ## Jobs and the converter
 
 A PowerPoint is converted in the background: `services/jobs.py` inserts a `jobs` row and runs the

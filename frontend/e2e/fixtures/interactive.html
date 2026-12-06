@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>E2E interactive</title>
+</head>
+<body>
+<h1>Quick check</h1>
+<p>Press Finish when you are done.</p>
+<button type="button" id="finish">Finish</button>
+<script>
+// No library and no network: the end-to-end run is offline.
+document.getElementById('finish').addEventListener('click', function () {
+  lesson.score(1, 1);
+  lesson.complete();
+});
+</script>
+</body>
+</html>

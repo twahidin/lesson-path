@@ -35,7 +35,7 @@ The backend started as a selective copy of the workshop tool
   poll response carries `server_time`; clients count down from the server offset.
 - **Presence:** the student poll is the heartbeat; it writes `last_seen_at` at most once per 5 s;
   online means seen within 30 s.
-- **Uploads:** `.pptx` only in plan 1, at most 50 MB. Slide images are PNG 1920 px wide;
+- **Uploads:** `.pptx` (at most 50 MB), a `.docx` handout, and one `.html` interactive (5 MB). Slide images are PNG 1920 px wide;
   thumbnails 320 px wide.
 - **Stuck:** a student is stuck when online, on a step whose module tracks activity, with no
   activity for 5 minutes.
@@ -50,3 +50,26 @@ The backend started as a selective copy of the workshop tool
   (`filterwarnings = ["error"]`); every assertion must be able to fail.
 - **Commits:** from the repository root, after every green task, ending with
   `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+
+## Notes (the handout) and interactives
+
+- **Handout:** the teacher highlights answers in a Word file (`.docx`); each highlighted run is a
+  blank, split into sections by heading. Two highlighted answers separated only by a space
+  ("ROM RAM") read as ONE blank: put punctuation or a word between them. The teacher ties slides
+  to sections and edits each blank's answers on the review screen; a new upload carries blanks
+  and slides over (four matching stages, shared answer first; a blank with no context carries
+  only by a shared answer).
+- **Secrecy:** answers are never in `blocks` and never in the run snapshot; they reach a student
+  only in the release. `tests/test_secrecy.py` pins it.
+- **Revisions:** blank saves and interactive reports never bump `runs.rev` or
+  `run_members.rev` (so they cannot wake every poll); release does.
+- **Late writes:** 10 s of grace after release or end. Interactive writes accept an `open` or
+  `review` step, refuse `locked`, and only interactive steps take reports.
+- **Strict edits:** nothing holding student work is deleted (a step with `step_states`, a blank
+  with saved answers); the foreign keys from work to steps and blanks have no `ON DELETE`.
+- **Interactives:** uploaded `.html`, served at `GET /api/interactives/{sha}` with a CSP that
+  sandboxes it (no network, scripts only from three CDNs) and a `window.lesson` runtime injected;
+  per-student state is in `step_states`. Details in `backend/CLAUDE.md` and `frontend/CLAUDE.md`.
+- **Going live and load:** `docs/deployment.md` (Railway, one replica). `backend/scripts/seed_demo.py`
+  seeds classes of students with a live run; `loadtest_poll.py` polls them; the numbers are in
+  `docs/verification/2026-12-plan-2-load.md`.

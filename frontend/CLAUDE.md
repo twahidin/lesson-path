@@ -11,7 +11,10 @@ From `frontend/`: `npx vitest run`, `npm run typecheck`, `npm run lint`, `npm ru
 `http://localhost:8000`) and `npm run e2e` (Playwright against a real uvicorn on :8999
 started by `e2e/fixtures/backend.ts` from `backend/.venv`, with `TLP_FAKE_CONVERTER=1` and a
 temporary database; ports 8999 and 5173 must be free, and it drives Chromium and WebKit through
-one whole lesson: `e2e/lesson.spec.ts`).
+one whole lesson: `e2e/lesson.spec.ts`, and one with a Word handout and an interactive:
+`e2e/notes-and-interactive.spec.ts`, whose fixtures are `handout.docx`, built by
+`backend/scripts/make_e2e_handout.py`, and `interactive.html`, which loads nothing from a CDN).
+Both specs share one backend: pick your own class by name.
 
 ## Rules
 
@@ -46,6 +49,17 @@ agree). The registry is in the students' download, so a teacher-only editor of a
 checks every message again and answers every `save` and `load` (the page's runtime has no reply
 timeout), even after a re-attach; `reporter.ts` sends reports about once a second, with time on
 screen every 30 s. A frame is `live`, `review` or `preview` (`FrameMode`).
+
+## Handout (notes)
+
+`features/handout/`: `useHandout` holds the student's blanks once for the lesson (the slides
+view and the Notes panel share it through `HandoutContext`): drafts survive a reload, saves are
+queued, and the status reads Saved, Saving or Not saved yet. A student's handout is read-only after
+release or once the grace is over, and shows "Answer: ..." for a wrong blank. With a handout, a
+slides step shows the notes and hides the slide behind "Show slide"; any other step has a Notes
+button. The teacher's review screen is `features/teacher/HandoutReview.tsx`. Two highlighted
+answers separated only by a space read as ONE blank (put punctuation or a word between them).
+Blank saves and interactive reports never change the run's revision; release does.
 
 ## Polls
 
