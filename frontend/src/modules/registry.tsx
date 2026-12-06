@@ -1,5 +1,6 @@
 import { lazy } from 'react'
 import InteractiveCell from './interactive/Cell'
+import InteractiveDetailPanel from './interactive/DetailPanel'
 import InteractiveProjectorView from './interactive/ProjectorView'
 import { defaultInteractiveSettings, interactiveSummaryText } from './interactive/settings'
 import InteractiveStudentView from './interactive/StudentView'
@@ -30,6 +31,7 @@ export const MODULES: Record<StepType, ModuleUI> = {
     defaultSettings: defaultInteractiveSettings,
     summaryText: interactiveSummaryText,
     Cell: InteractiveCell,
+    DetailPanel: InteractiveDetailPanel,
   },
 }
 

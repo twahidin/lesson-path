@@ -22,7 +22,7 @@ import orjson
 from app import db
 from app.core.errors import Blocked
 from app.modules.interactive import InteractiveModule
-from app.services import members, runs
+from app.services import dashboard, members, runs
 
 NOT_OPEN = "That step isn't open right now"
 NOT_IN_LESSON = "That step isn't in this lesson"
@@ -257,3 +257,103 @@ def load(run_id: int, student_id: int, step_id: int) -> Any | None:
     if row is None or row["state_json"] is None:
         return None
     return json.loads(row["state_json"])
+
+
+# --- the teacher's detail (reads only) -----------------------------------------------------------
+
+MAX_EVENTS_SHOWN = 200
+
+
+def _interactive_step(conn: sqlite3.Connection, run_id: int, step_id: int) -> sqlite3.Row:
+    """The run, when `step_id` is an interactive step of its lesson. LookupError otherwise."""
+    run = conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
+    if run is None:
+        raise LookupError(f"run {run_id} does not exist")
+    step = conn.execute(
+        "SELECT type FROM steps WHERE id = ? AND lesson_id = ?", (step_id, run["lesson_id"])
+    ).fetchone()
+    if step is None or step["type"] != InteractiveModule.type:
+        raise LookupError(f"step {step_id} is not an interactive of run {run_id}")
+    return run
+
+
+def detail(run_id: int, step_id: int) -> dict[str, Any]:
+    """The teacher's panel for an interactive in a run: one entry per student the dashboard
+    lists (same order, nulls and zeros for one with no row), the class figures from the module's
+    own `summary` (so they always match the dashboard), and how often each event name occurred,
+    most first. LookupError for a run or step that does not exist, or a step that is not an
+    interactive of the run's lesson."""
+    conn = db.connect()
+    try:
+        run = _interactive_step(conn, run_id, step_id)
+        roster = conn.execute(
+            "SELECT id, name FROM students WHERE class_id = ?", (run["class_id"],)
+        ).fetchall()
+        states = {
+            r["student_id"]: r
+            for r in conn.execute(
+                "SELECT student_id, progress, score, max_score, completed_at, events,"
+                " dropped_events, seconds, state_json IS NOT NULL AS saved"
+                " FROM step_states WHERE run_id = ? AND step_id = ?",
+                (run_id, step_id),
+            )
+        }
+        last = {
+            r["student_id"]: r
+            for r in conn.execute(
+                "SELECT e.student_id, e.name, e.at FROM interactive_events e"
+                " JOIN (SELECT student_id, max(id) AS id FROM interactive_events"
+                "       WHERE run_id = ? AND step_id = ? GROUP BY student_id) m ON m.id = e.id",
+                (run_id, step_id),
+            )
+        }
+        by_name = conn.execute(
+            "SELECT name, count(*) AS n FROM interactive_events WHERE run_id = ? AND step_id = ?"
+            " GROUP BY name ORDER BY n DESC, name",
+            (run_id, step_id),
+        ).fetchall()
+    finally:
+        conn.close()
+
+    listed = sorted(roster, key=lambda r: (r["name"].casefold(), r["id"]))
+    out = []
+    cells = []
+    for st in listed:
+        state = states.get(st["id"])
+        cell = dashboard.cell(state, False)
+        cells.append(cell)
+        event = last.get(st["id"])
+        out.append({
+            "id": st["id"], "name": st["name"],
+            "progress": cell["progress"], "score": cell["score"], "max": cell["max"],
+            "completed": cell["status"] == "done", "seconds": cell["seconds"],
+            "last_event": None if event is None else {"name": event["name"], "at": event["at"]},
+            "dropped": 0 if state is None else state["dropped_events"],
+        })
+    summary = InteractiveModule().summary(cells, len(listed))
+    return {
+        "students": out,
+        "done": summary["done"], "of": summary["of"], "mean_score_pct": summary["mean_score_pct"],
+        "events_by_name": [{"name": r["name"], "count": r["n"]} for r in by_name],
+    }
+
+
+def student_events(run_id: int, step_id: int, student_id: int) -> list[dict[str, Any]]:
+    """One student's events on the step, newest first (by id), at most 200:
+    `[{name, data, at}]`, `data` parsed JSON. LookupError as `detail`, or for a student who is
+    not in the run's class."""
+    conn = db.connect()
+    try:
+        run = _interactive_step(conn, run_id, step_id)
+        if conn.execute(
+            "SELECT 1 FROM students WHERE id = ? AND class_id = ?", (student_id, run["class_id"])
+        ).fetchone() is None:
+            raise LookupError(f"student {student_id} is not in run {run_id}'s class")
+        rows = conn.execute(
+            "SELECT name, data_json, at FROM interactive_events"
+            " WHERE run_id = ? AND step_id = ? AND student_id = ? ORDER BY id DESC LIMIT ?",
+            (run_id, step_id, student_id, MAX_EVENTS_SHOWN),
+        ).fetchall()
+    finally:
+        conn.close()
+    return [{"name": r["name"], "data": json.loads(r["data_json"]), "at": r["at"]} for r in rows]

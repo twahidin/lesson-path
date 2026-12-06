@@ -21,10 +21,10 @@ def _parse(ts: str) -> datetime:
     return datetime.fromisoformat(ts)
 
 
-def _cell(state: sqlite3.Row | None, opened: bool) -> Cell:
+def cell(state: sqlite3.Row | None, opened: bool) -> Cell:
     """A student's cell for one step: `done` when completed; `in_progress` with progress above
     0, a score, saved state or a kept event; `opened` when opened (or on screen for a while);
-    else `not_started`."""
+    else `not_started`. (Public: an interactive's detail builds the same cells for its summary.)"""
     if state is None:
         return {"status": "opened" if opened else "not_started", "progress": None,
                 "score": None, "max": None, "seconds": 0}
@@ -103,7 +103,7 @@ def live(run_id: int) -> dict[str, Any]:
 
     def cells(student_id: int, opened: set[int]) -> dict[str, Cell]:
         return {
-            str(s["id"]): _cell(states.get((student_id, s["id"])), s["id"] in opened)
+            str(s["id"]): cell(states.get((student_id, s["id"])), s["id"] in opened)
             for s in step_rows
         }
 

@@ -7,7 +7,7 @@ import pytest
 
 from app import db
 from app.core.errors import Blocked
-from app.services import lessons, members, runs, snapshot, step_states, students
+from app.services import dashboard, lessons, members, runs, snapshot, step_states, students
 
 NOT_OPEN = "That step isn't open right now"
 
@@ -370,3 +370,107 @@ def test_load_writes_nothing(iw, clock):
     clock(0)
     assert step_states.load(iw.rid, iw.sid, iw.iid) is None
     assert _member(iw) is None and _row(iw) is None
+
+
+# --- the teacher's detail -------------------------------------------------------------------------
+
+
+def test_detail_numbers_for_three_students(iw, tick):
+    w = iw
+    ben = students.add(w.cid, "Ben")
+    cy = students.add(w.cid, "Cy")
+    _report(w, w.sid, score=(7, 10), completed=True, seconds=40,
+            events=[("start", {}), ("answer", {"q": 1})])
+    _report(w, ben, progress=0.4, score=(1, 2), dropped=3, events=[("answer", {"q": 2})])
+    d = step_states.detail(w.rid, w.iid)
+    assert [s["name"] for s in d["students"]] == ["Aisha", "Ben", "Cy"]
+    aisha, b, c = d["students"]
+    assert (aisha["id"], aisha["progress"], aisha["score"], aisha["max"]) == (w.sid, 1.0, 7, 10)
+    assert (aisha["completed"], aisha["seconds"], aisha["dropped"]) == (True, 40, 0)
+    assert aisha["last_event"]["name"] == "answer"
+    assert aisha["last_event"]["at"] == _events(w)[-1][2]
+    assert (b["progress"], b["score"], b["max"], b["completed"], b["dropped"]) == (0.4, 1, 2, False, 3)
+    assert b["last_event"]["name"] == "answer"
+    # no row at all: nulls and zeros, still listed
+    assert c == {"id": cy, "name": "Cy", "progress": None, "score": None, "max": None,
+                 "completed": False, "seconds": 0, "last_event": None, "dropped": 0}
+    # 70% and 50% -> 60%; the same figures as the dashboard's summary
+    assert (d["done"], d["of"], d["mean_score_pct"]) == (1, 3, 60)
+    summary = [s for s in dashboard.live(w.rid)["steps"] if s["id"] == w.iid][0]["summary"]
+    assert summary == {"done": d["done"], "of": d["of"], "mean_score_pct": d["mean_score_pct"]}
+    # answer x2 before start x1, highest count first
+    assert d["events_by_name"] == [{"name": "answer", "count": 2}, {"name": "start", "count": 1}]
+
+
+def test_detail_of_a_step_with_no_work_lists_everyone_with_nothing(iw):
+    d = step_states.detail(iw.rid, iw.iid)
+    assert d["students"] == [{"id": iw.sid, "name": "Aisha", "progress": None, "score": None,
+                              "max": None, "completed": False, "seconds": 0,
+                              "last_event": None, "dropped": 0}]
+    assert (d["done"], d["of"], d["mean_score_pct"], d["events_by_name"]) == (0, 1, None, [])
+
+
+def test_detail_ties_in_events_by_name_sort_by_name(iw):
+    _report(iw, events=[("b", 1), ("a", 1)])
+    assert step_states.detail(iw.rid, iw.iid)["events_by_name"] == [
+        {"name": "a", "count": 1}, {"name": "b", "count": 1}]
+
+
+def test_detail_is_per_run(iw):
+    _report(iw, score=(1, 2), completed=True)
+    runs.end(iw.rid)
+    iw.rid = runs.start(iw.tid, iw.lid, iw.cid)
+    d = step_states.detail(iw.rid, iw.iid)
+    assert (d["done"], d["mean_score_pct"], d["events_by_name"]) == (0, None, [])
+
+
+def test_detail_refuses_a_step_not_in_the_lesson(iw):
+    with pytest.raises(LookupError):
+        step_states.detail(iw.rid, 99999)
+    with pytest.raises(LookupError):
+        step_states.detail(99999, iw.iid)
+
+
+def test_events_come_newest_first_with_their_data(iw, tick):
+    _report(iw, events=[("a", {"n": 1}), ("b", [1, 2])])
+    tick(1002.0)
+    _report(iw, events=[("c", "text")])
+    got = step_states.student_events(iw.rid, iw.iid, iw.sid)
+    assert [(e["name"], e["data"]) for e in got] == [("c", "text"), ("b", [1, 2]), ("a", {"n": 1})]
+    assert all(set(e) == {"name", "data", "at"} for e in got)
+
+
+def test_events_are_capped_at_200(iw, tick):
+    for i in range(22):
+        tick(1000.0 + i * 2)
+        _report(iw, events=[(f"e{i}-{j}", j) for j in range(10)])
+    assert len(_events(iw)) == 220
+    got = step_states.student_events(iw.rid, iw.iid, iw.sid)
+    assert len(got) == 200
+    assert got[0]["name"] == "e21-9" and got[-1]["name"] == "e2-0"
+
+
+def test_events_of_a_student_with_none_and_of_other_students(iw):
+    other = students.add(iw.cid, "Ben")
+    _report(iw, events=[("a", 1)])
+    assert step_states.student_events(iw.rid, iw.iid, other) == []
+    with pytest.raises(LookupError):
+        step_states.student_events(iw.rid, iw.iid, 99999)
+    with pytest.raises(LookupError):
+        step_states.student_events(iw.rid, 99999, iw.sid)
+
+
+def test_detail_writes_nothing(iw):
+    def snapshot_of_writes():
+        c = db.connect()
+        try:
+            return (_row(iw), _member(iw), c.execute("SELECT rev FROM runs").fetchone()[0],
+                    c.execute("SELECT count(*) FROM interactive_events").fetchone()[0])
+        finally:
+            c.close()
+
+    _report(iw, events=[("a", 1)])
+    before = snapshot_of_writes()
+    step_states.detail(iw.rid, iw.iid)
+    step_states.student_events(iw.rid, iw.iid, iw.sid)
+    assert before == snapshot_of_writes()

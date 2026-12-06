@@ -1,10 +1,5 @@
 import type { DashboardCell } from '../../lib/types'
-
-/** Time on screen: whole minutes, or seconds under one. */
-const spent = (seconds: number) => (seconds >= 60 ? `${Math.floor(seconds / 60)} min` : `${seconds} s`)
-
-/** A figure as a teacher reads it: at most one decimal place. */
-const figure = (n: number) => String(Math.round(n * 10) / 10)
+import { figure, spent } from './format'
 
 const WORDS: Record<DashboardCell['status'], string> = {
   not_started: '—', opened: 'Opened', in_progress: 'In progress', done: 'Done',

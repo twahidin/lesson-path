@@ -56,3 +56,15 @@ class InteractiveModule:
             "of": students,
             "mean_score_pct": mean,
         }
+
+    # The teacher's detail panel. `step_states` imports this module, so it is imported late.
+
+    def detail(self, run_id: int, step_id: int) -> dict[str, Any]:
+        from app.services import step_states
+
+        return step_states.detail(run_id, step_id)
+
+    def student_events(self, run_id: int, step_id: int, student_id: int) -> list[dict[str, Any]]:
+        from app.services import step_states
+
+        return step_states.student_events(run_id, step_id, student_id)

@@ -1,5 +1,5 @@
 import type { ComponentType, FC } from 'react'
-import type { DashboardCell, DeckView, RunSnapshot, Step } from '../lib/types'
+import type { DashboardCell, DashboardStep, DeckView, RunSnapshot, Step } from '../lib/types'
 
 /** Every step type the front end knows. The backend's `GET /lessons/{lid}` lists the same
  *  set in `module_types`; `registry.test.ts` fails if one has no entry here. */
@@ -45,4 +45,7 @@ export interface ModuleUI {
   summaryText(summary: Record<string, unknown>): string
   /** A student's dashboard cell for the step. Without one, the cell is the status in words. */
   Cell?: FC<{ cell: DashboardCell }>
+  /** The step's detail panel on the teacher's dashboard (a "Details" button in its column's
+   *  header opens it). It fetches and polls its own figures. Without one, there is no button. */
+  DetailPanel?: FC<{ runId: number; step: DashboardStep }>
 }

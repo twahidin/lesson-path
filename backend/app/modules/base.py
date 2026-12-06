@@ -53,3 +53,13 @@ class Module(Protocol):
     def summary(self, cells: list[Cell], students: int) -> dict[str, Any]:
         """The dashboard's live summary for this step from each student's cell."""
         ...
+
+    # Optional hooks (a module without one answers 404 on the teacher's detail routes; the
+    # routes look them up with `getattr`, never by type name):
+    #
+    #   def detail(self, run_id: int, step_id: int) -> dict[str, Any]
+    #       the teacher's detail panel for the step in a run; LookupError when the run or step
+    #       does not exist or the step is not in the run's lesson.
+    #   def student_events(self, run_id: int, step_id: int, student_id: int) -> list[dict]
+    #       one student's events on the step, newest first; LookupError as above, or when the
+    #       student is not in the run's class.

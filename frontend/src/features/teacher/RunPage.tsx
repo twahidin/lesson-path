@@ -168,7 +168,7 @@ export default function RunPage() {
         </section>
       )}
 
-      {dashboard && <Dashboard dashboard={dashboard} onDetails={() => setShowNotes(true)} />}
+      {dashboard && <Dashboard runId={rid} dashboard={dashboard} onDetails={() => setShowNotes(true)} />}
       {showNotes && <NotesDetail rid={rid} onClose={() => setShowNotes(false)} />}
 
       {confirmRelease && (

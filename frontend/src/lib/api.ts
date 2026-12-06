@@ -2,9 +2,9 @@ import { getToken, onUnauthorized, type Scope } from './auth'
 import { clientId } from './drafts'
 import type { AnswerItem, RunNotesDetail, StudentHandoutData, TeacherHandout } from '../features/handout/types'
 import type {
-  ClassDetail, ClassSummary, InteractiveUpload, LessonDetail, LessonSummary, LiveRunRow,
+  ClassDetail, ClassSummary, InteractiveDetail, InteractiveUpload, LessonDetail, LessonSummary, LiveRunRow,
   MemberSnapshot, RunLive, RunSnapshot, Step, StepInput, StepReport, StudentRow, StudentState,
-  TeacherAccount, TeacherMe,
+  StepEvent, TeacherAccount, TeacherMe,
 } from './types'
 
 export const BASE = (import.meta.env.VITE_API_BASE ?? 'http://localhost:8000').replace(/\/+$/, '')
@@ -283,6 +283,15 @@ export const api = {
       reopen: (rid: number) => t<{ run: RunSnapshot }>('POST', `/api/teacher/runs/${rid}/reopen`),
       /** Release the answers: students see which are right and their notes turn read-only. */
       release: (rid: number) => t<{ run: RunSnapshot }>('POST', `/api/teacher/runs/${rid}/release`),
+      /** A step's detail panel figures (`type` says which module shaped `detail`). 404 for a
+       *  step type with none. */
+      stepDetail: (rid: number, sid: number, init?: RequestInit) =>
+        t<{ type: string; detail: InteractiveDetail }>(
+          'GET', `/api/teacher/runs/${rid}/steps/${sid}`, undefined, init),
+      /** One student's events on a step, newest first, at most 200. */
+      stepEvents: (rid: number, sid: number, stid: number, init?: RequestInit) =>
+        t<{ events: StepEvent[] }>(
+          'GET', `/api/teacher/runs/${rid}/steps/${sid}/students/${stid}/events`, undefined, init),
       /** How the class did on each blank. 404 when the lesson has no handout. */
       handout: (rid: number, init?: RequestInit) =>
         t<RunNotesDetail>('GET', `/api/teacher/runs/${rid}/handout`, undefined, init),

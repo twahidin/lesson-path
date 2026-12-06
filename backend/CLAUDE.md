@@ -57,7 +57,8 @@ A service that must refuse an action for a reason the user can act on raises
 `interactive`). A module (`modules/base.py`) provides `validate` (clean settings or `ValueError`
 with a message for the teacher), `problem` (a warning when saved settings no longer fit the
 lesson), `summary` (the dashboard's per-step figure, from each student's `Cell`) and
-`tracks_activity` (feeds "stuck"). An interactive's per-student state lives in
+`tracks_activity` (feeds "stuck") and, optionally, `detail` and `student_events` (the teacher's
+detail routes look them up with `getattr`; a module without them answers 404). An interactive's per-student state lives in
 `services/step_states.py`; a step holding students' work is never removed nor retyped. Nothing else
 switches on a type name; an unknown stored type answers 500, so never rename or remove one that
 has shipped. The front end mirrors the list in `src/modules/registry.tsx`

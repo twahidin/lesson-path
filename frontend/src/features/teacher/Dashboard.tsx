@@ -1,5 +1,7 @@
-import type { Dashboard as DashboardData, DashboardCell, DashboardStudent } from '../../lib/types'
+import { useState } from 'react'
+import type { Dashboard as DashboardData, DashboardCell, DashboardStep, DashboardStudent } from '../../lib/types'
 import { isStepType, MODULES } from '../../modules/registry'
+import StepDetailDialog from './StepDetailDialog'
 
 /** "Step 3 · Title", or "Step 3" for a step with no title (titles are optional). `position` is
  *  the step's 0-based position. */
@@ -21,6 +23,8 @@ function StepCell({ type, cell }: { type: string; cell: DashboardCell | undefine
 
 /** The step's live summary in words, as its module says it; nothing for a step type this device
  *  does not know. */
+const hasDetails = (type: string) => isStepType(type) && MODULES[type].DetailPanel !== undefined
+
 const summaryText = (type: string, summary: Record<string, unknown>) =>
   isStepType(type) ? MODULES[type].summaryText(summary) : ''
 
@@ -33,8 +37,10 @@ function where(s: DashboardStudent, titles: Map<number, string>): string {
 /** Who is in the class, who is online and where each student is, one row per student and one
  *  column per step. Presentation only: the numbers come from the server's dashboard. */
 export default function Dashboard({
-  dashboard, onDetails,
-}: { dashboard: DashboardData; onDetails?: () => void }) {
+  runId, dashboard, onDetails,
+}: { runId: number; dashboard: DashboardData; onDetails?: () => void }) {
+  const [detailsOf, setDetailsOf] = useState<number | null>(null)
+  const detailStep: DashboardStep | undefined = dashboard.steps.find((s) => s.id === detailsOf)
   const notes = dashboard.notes
   const titles = new Map(dashboard.steps.map((s) => [s.position, s.title]))
   return (
@@ -54,6 +60,11 @@ export default function Dashboard({
                   <th scope="col" key={st.id}>
                     <span className="dash-step">{stepLabel(st.position, st.title)}</span>
                     <span className="dash-summary">{summaryText(st.type, st.summary)}</span>
+                    {hasDetails(st.type) && (
+                      <button type="button" className="btn btn-small" onClick={() => setDetailsOf(st.id)}>
+                        Details
+                      </button>
+                    )}
                   </th>
                 ))}
                 {notes && (
@@ -91,6 +102,12 @@ export default function Dashboard({
             </tbody>
           </table>
         </div>
+      )}
+      {detailStep && (
+        <StepDetailDialog
+          runId={runId} step={detailStep} onClose={() => setDetailsOf(null)}
+          label={`${stepLabel(detailStep.position, detailStep.title)} · details`}
+        />
       )}
     </section>
   )

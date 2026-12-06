@@ -184,11 +184,50 @@ export interface DashboardStudent {
   notes: { filled: number; correct: number } | null
 }
 
+/** One step's column on the dashboard. `position` is 0-based; `summary` is worded by the step's
+ *  module. */
+export interface DashboardStep {
+  id: number
+  position: number
+  type: string
+  title: string
+  summary: Record<string, unknown>
+}
+
+/** `GET /api/teacher/runs/{rid}/steps/{sid}` for an interactive: one entry per student the
+ *  dashboard lists, the class figures (the same as the column's summary) and how often each
+ *  event name occurred, most first. */
+export interface InteractiveDetail {
+  students: {
+    id: number
+    name: string
+    progress: number | null
+    score: number | null
+    max: number | null
+    completed: boolean
+    seconds: number
+    last_event: { name: string; at: string } | null
+    dropped: number
+  }[]
+  done: number
+  of: number
+  mean_score_pct: number | null
+  events_by_name: { name: string; count: number }[]
+}
+
+/** One event an interactive page reported, newest first. `data` is whatever the page sent:
+ *  untrusted, shown as text only. */
+export interface StepEvent {
+  name: string
+  data: unknown
+  at: string
+}
+
 /** The teacher's view of who is where. Each step's `summary` and each cell are worded by the
  *  step's module (`MODULES[type].summaryText` and `Cell`). */
 export interface Dashboard {
   students: DashboardStudent[]
-  steps: { id: number; position: number; type: string; title: string; summary: Record<string, unknown> }[]
+  steps: DashboardStep[]
   online: number
   of: number
   /** The class's handout figures; null when the lesson has no handout. */

@@ -9,6 +9,7 @@ from pydantic import BaseModel
 
 from app.api.deps import get_teacher
 from app import db
+from app.modules import REGISTRY
 from app.services import answers, dashboard, decks, runs, snapshot, timers
 
 router = APIRouter(prefix="/api/teacher/runs", tags=["teacher"])
@@ -101,6 +102,44 @@ def notes(rid: int, tid: Teacher) -> list[dict[str, Any]]:
     row = _owned(tid, rid)
     deck = decks.view(row["lesson_id"])
     return [{"position": s["position"], "notes": s["notes"]} for s in deck["slides"]] if deck else []
+
+
+def _detail_hook(row: Any, sid: int, hook: str) -> Any:
+    """The module hook `hook` of the type of step `sid` in the run's lesson. 404 for a step that
+    is not in the lesson, or whose module has no such hook. Dispatch is by registry, never by
+    type name."""
+    conn = db.connect()
+    try:
+        step = conn.execute(
+            "SELECT type FROM steps WHERE id = ? AND lesson_id = ?", (sid, row["lesson_id"])
+        ).fetchone()
+    finally:
+        conn.close()
+    module = None if step is None else REGISTRY.get(step["type"])
+    found = getattr(module, hook, None)
+    if found is None:
+        raise HTTPException(status_code=404, detail="no detail for that step")
+    return module, found
+
+
+@router.get("/{rid}/steps/{sid}")
+def step_detail(rid: int, sid: int, tid: Teacher) -> dict[str, Any]:
+    """The detail panel's figures for one step, as its module shapes them."""
+    module, detail = _detail_hook(_owned(tid, rid), sid, "detail")
+    try:
+        return {"type": module.type, "detail": detail(rid, sid)}
+    except LookupError:
+        raise HTTPException(status_code=404, detail="no detail for that step") from None
+
+
+@router.get("/{rid}/steps/{sid}/students/{stid}/events")
+def step_student_events(rid: int, sid: int, stid: int, tid: Teacher) -> dict[str, Any]:
+    """One student's events on a step, newest first, at most 200."""
+    _, events = _detail_hook(_owned(tid, rid), sid, "student_events")
+    try:
+        return {"events": events(rid, sid, stid)}
+    except LookupError:
+        raise HTTPException(status_code=404, detail="no such student or step") from None
 
 
 @router.get("/{rid}/handout")

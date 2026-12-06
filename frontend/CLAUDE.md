@@ -35,7 +35,7 @@ one whole lesson: `e2e/lesson.spec.ts`).
 
 `src/modules/registry.tsx` maps each step type to its UI: `StudentView`, `SettingsEditor`,
 `ProjectorView`, `defaultSettings`, the dashboard's `summaryText` and, optionally, its own
-dashboard `Cell` (`src/modules/types.ts`). Pages never switch on a type name: they look it up in
+dashboard `Cell` and `DetailPanel` (a "Details" button in the column header; `src/modules/types.ts`). Pages never switch on a type name: they look it up in
 `MODULES` and guard with `isStepType`, so a step type the device does not know shows a message
 instead of crashing. It mirrors `backend/app/modules` (`registry.test.ts` checks the two lists
 agree). The registry is in the students' download, so a teacher-only editor of any size is

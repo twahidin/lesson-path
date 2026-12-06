@@ -322,3 +322,23 @@ label.btn:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; 
 .interactive-try { display: grid; gap: 8px; }
 .interactive-try p { margin: 0; }
 .interactive-try .interactive-frame { height: min(70vh, 640px); }
+
+/* An interactive's detail panel on the dashboard */
+.step-detail {
+  width: min(900px, 100%);
+  max-height: calc(100vh - 32px);
+  display: flex;
+  flex-direction: column;
+}
+.detail-panel { overflow-y: auto; min-height: 0; flex: 1 1 auto; margin-bottom: 12px; }
+.detail-scroll { overflow-x: auto; }
+.detail-sub { margin: 16px 0 8px; font-size: 1rem; }
+.detail-names, .detail-events { list-style: none; margin: 0; padding: 0; }
+.detail-names li, .detail-events li { padding: 6px 0; border-bottom: 1px solid var(--border); }
+.detail-data {
+  display: block;
+  margin-top: 2px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}

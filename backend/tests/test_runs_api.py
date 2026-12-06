@@ -162,3 +162,81 @@ def test_handout_detail_route_404_when_the_lesson_has_no_handout(api):
     c, lid, cid = api
     rid = c.post("/api/teacher/runs", json={"lesson_id": lid, "class_id": cid}).json()["id"]
     assert c.get(f"{base(rid)}/handout").status_code == 404
+
+
+# --- the interactive's detail -------------------------------------------------------------------
+
+
+@pytest.fixture
+def idetail(interactive):
+    """The interactive world, its owner `t1` signed in, Aisha in the class with some work."""
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+    from app.services import runs, step_states, students
+
+    w = interactive
+    w.sid = students.add(w.cid, "Aisha")
+    runs.go_to(w.rid, 1)
+    step_states.report(w.rid, w.sid, w.iid, progress=0.5, score=(3, 4), completed=False,
+                       events=[("a", {"x": 1}), ("b", None)], dropped=0, seconds=5)
+    c = TestClient(app)
+    token = c.post("/api/teacher/login", json={"username": "t1", "password": "pw"}).json()["token"]
+    c.headers["Authorization"] = f"Bearer {token}"
+    w.c = c
+    return w
+
+
+def test_step_detail_route(idetail):
+    w = idetail
+    r = w.c.get(f"{base(w.rid)}/steps/{w.iid}")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["type"] == "interactive"
+    d = body["detail"]
+    assert set(d) == {"students", "done", "of", "mean_score_pct", "events_by_name"}
+    assert (d["done"], d["of"], d["mean_score_pct"]) == (0, 1, 75)
+    assert d["students"][0]["name"] == "Aisha" and d["students"][0]["last_event"]["name"] == "b"
+    assert d["events_by_name"] == [{"name": "a", "count": 1}, {"name": "b", "count": 1}]
+
+
+def test_student_events_route_is_newest_first(idetail):
+    w = idetail
+    r = w.c.get(f"{base(w.rid)}/steps/{w.iid}/students/{w.sid}/events")
+    assert r.status_code == 200
+    assert [(e["name"], e["data"]) for e in r.json()["events"]] == [("b", None), ("a", {"x": 1})]
+
+
+def test_detail_routes_are_404_for_another_teachers_run(idetail, helper_client):
+    w = idetail
+    for path in (f"/steps/{w.iid}", f"/steps/{w.iid}/students/{w.sid}/events"):
+        assert helper_client.get(base(w.rid) + path).status_code == 404, path
+        assert w.c.get(base(w.rid) + path).status_code == 200, path
+    assert w.c.get(f"{base(99999)}/steps/{w.iid}").status_code == 404
+
+
+def test_detail_routes_404_for_a_step_or_student_that_does_not_fit(idetail):
+    w = idetail
+    assert w.c.get(f"{base(w.rid)}/steps/99999").status_code == 404
+    assert w.c.get(f"{base(w.rid)}/steps/{w.iid}/students/99999/events").status_code == 404
+    assert w.c.get(f"{base(w.rid)}/steps/99999/students/{w.sid}/events").status_code == 404
+
+
+def test_a_step_type_with_no_detail_answers_404(idetail):
+    w = idetail
+    slides = w.steps[0]
+    assert w.c.get(f"{base(w.rid)}/steps/{slides}").status_code == 404
+    assert w.c.get(f"{base(w.rid)}/steps/{slides}/students/{w.sid}/events").status_code == 404
+
+
+def test_a_student_of_another_class_is_404(idetail):
+    from app.services import classes, students
+
+    w = idetail
+    other = classes.create(w.tid, "9Z")
+    stranger = students.add(other, "Zed")
+    assert w.c.get(f"{base(w.rid)}/steps/{w.iid}/students/{stranger}/events").status_code == 404
+
+
+def test_detail_routes_require_sign_in(idetail, client):
+    assert client.get(f"{base(idetail.rid)}/steps/{idetail.iid}").status_code == 401
