@@ -21,8 +21,8 @@ TAB_B = "tab-bbbbbbbb"
         ("a   b", False, "a b"),
         ("it’s ‘x’ ‚y‛ 5′", False, "it's 'x' 'y' 5'"),
         ("„a‟ 6″", False, '"a" 6"'),
-        ("a b c　d\t\ne", False, "a b c d e"),
-        ("Café", True, "Café"),  # NFC: e + combining acute is é
+        ("a\u00a0b\u2009c\u3000d\t\ne", False, "a b c d e"),  # no-break, thin, ideographic
+        ("Cafe\u0301", True, "Caf\u00e9"),  # NFC: e + combining acute is \u00e9
         ("STRASSE", False, "strasse"),
         ("Straße", False, "strasse"),  # casefold, not lower
     ],
@@ -39,6 +39,8 @@ def test_normalise(value, match_case, expected):
         ('print("hi")', ['print("hi")'], True, True),
         ("  WHILE ", ["for", "while"], False, True),  # any accepted answer will do
         ("whilst", ["while"], False, False),
+        ("for\u00a0loop", ["for loop"], False, True),  # a no-break space counts as a space
+        ("for loop", ["for\u2009\u00a0loop"], False, True),
         ("", ["for"], False, False),
         ("   ", ["", " "], False, False),  # empty is never right, even against an empty answer
         ("for", [], False, False),  # no accepted answers: nothing is right
@@ -145,9 +147,8 @@ def test_one_students_answers_never_touch_anothers(live):
 
 
 def test_save_stores_a_blank_answer_as_empty_and_any_other_as_typed(live):
-    answers.save(
-        live.rid, live.sid, TAB_A, [(live.b1, "   \t ", 1), (live.b2, "  Print(“hi”) ", 2)]
-    )
+    blank, typed = " \u00a0\u2009\t ", "  Print(“hi”) "  # only spaces: no-break, thin, tab
+    answers.save(live.rid, live.sid, TAB_A, [(live.b1, blank, 1), (live.b2, typed, 2)])
     assert _stored(live.rid, live.sid, live.b1)["value"] == ""
     assert _stored(live.rid, live.sid, live.b2)["value"] == "  Print(“hi”) "
 
