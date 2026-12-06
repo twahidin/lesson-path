@@ -459,6 +459,32 @@ def test_step_ids_are_checked(iw):
         assert iw.client.post(path, json=extra).status_code == 422, path
 
 
+def test_a_step_that_is_not_an_interactive_takes_no_writes(iw):
+    from app import db
+
+    slides_a, slides_b = iw.steps[0], iw.steps[2]
+    runs.go_to(iw.rid, 0)  # slides A is open
+    calls = ((REPORT, {"progress": 0.5, "events": [{"name": "tap", "data": 1}], "seconds": 5}),
+             (SAVE_STATE, {"state": {"a": 1}}), (LOAD_STATE, {}))
+    for step_id in (slides_a, slides_b):  # open, and locked: the type is checked first
+        for path, extra in calls:
+            r = iw.client.post(path, json={"step_id": step_id, **extra})
+            assert (r.status_code, r.json()["detail"]) == (
+                422, "That step doesn't take reports"), (path, step_id)
+    c = db.connect()
+    try:
+        for table in ("step_states", "interactive_events"):
+            assert c.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0, table
+    finally:
+        c.close()
+    runs.end(iw.rid)
+    kept = [s for s in lessons.steps(iw.lid) if s["id"] != slides_a]
+    saved = lessons.replace_steps(iw.tid, iw.lid, [
+        {"id": s["id"], "type": s["type"], "title": s["title"], "settings": s["settings"]}
+        for s in kept])
+    assert [s["id"] for s in saved] == [iw.iid, slides_b]
+
+
 def test_a_locked_step_answers_409(iw):
     runs.go_to(iw.rid, 0)
     for path, extra in ((REPORT, {"progress": 0.5}), (SAVE_STATE, {"state": 1}), (LOAD_STATE, {})):

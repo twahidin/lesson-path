@@ -21,10 +21,12 @@ import orjson
 
 from app import db
 from app.core.errors import Blocked
+from app.modules.interactive import InteractiveModule
 from app.services import members, runs
 
 NOT_OPEN = "That step isn't open right now"
 NOT_IN_LESSON = "That step isn't in this lesson"
+NOT_INTERACTIVE = "That step doesn't take reports"
 STATE_TOO_BIG = "Saved state is over 64 KB"
 
 MAX_EVENT_NAME = 64
@@ -114,8 +116,9 @@ def _check_figures(
 
 
 def _gate(conn: sqlite3.Connection, run_id: int, step_id: int) -> None:
-    """Refuse a write the run or the step no longer takes: `Blocked(runs.ENDED)` past the grace
-    after the run ended, `ValueError` for a step not in the run's lesson, `Blocked(NOT_OPEN)`
+    """Refuse a write the run or the step does not take: `Blocked(runs.ENDED)` past the grace
+    after the run ended; `ValueError` for a step not in the run's lesson, or one that is not an
+    interactive (so no other step can be made to hold work it can never shed); `Blocked(NOT_OPEN)`
     for a locked step. LookupError when the run does not exist."""
     run = conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
     if run is None:
@@ -126,6 +129,9 @@ def _gate(conn: sqlite3.Connection, run_id: int, step_id: int) -> None:
         _, access = members.step_access(conn, run, step_id)
     except LookupError:
         raise ValueError(NOT_IN_LESSON) from None
+    kind = conn.execute("SELECT type FROM steps WHERE id = ?", (step_id,)).fetchone()["type"]
+    if kind != InteractiveModule.type:
+        raise ValueError(NOT_INTERACTIVE)
     if access == "locked":
         raise Blocked(NOT_OPEN)
 

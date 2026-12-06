@@ -284,6 +284,19 @@ def test_a_step_of_another_lesson_is_refused(iw):
             step_states.load(iw.rid, iw.sid, step_id)
 
 
+def test_only_an_interactive_step_takes_writes(iw):
+    slides = iw.steps[2]
+    runs.go_to(iw.rid, 2)  # open
+    with pytest.raises(ValueError, match="That step doesn't take reports"):
+        step_states.report(iw.rid, iw.sid, slides, progress=0.5, score=None, completed=False,
+                           events=[("tap", 1)], dropped=0, seconds=5)
+    with pytest.raises(ValueError, match="That step doesn't take reports"):
+        step_states.save(iw.rid, iw.sid, slides, {"a": 1})
+    with pytest.raises(ValueError, match="That step doesn't take reports"):
+        step_states.load(iw.rid, iw.sid, slides)
+    assert _member(iw) is None  # not even joined
+
+
 def test_the_step_just_left_still_takes_writes(iw):
     runs.move(iw.rid, "next", expected=(1, 0))  # on to slides B: the interactive is in review
     _report(iw, progress=0.9, completed=True)
