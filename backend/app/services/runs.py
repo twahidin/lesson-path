@@ -6,6 +6,7 @@ snapshot cache never needs invalidating. A refused write (Blocked, ValueError) b
 
 import sqlite3
 from collections.abc import Mapping
+from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from app import db
@@ -14,6 +15,9 @@ from app.services import classes, lessons
 
 ENDED = "This lesson has ended"
 MOVED_ON = "The lesson has already moved on"
+# A student's last write can land just after the gate it was typed under closed: a run that
+# ended, or answers that were released, still take writes for this many seconds.
+GRACE_S = 10
 
 
 def _slide_range(step: Mapping[str, Any]) -> tuple[int, int] | None:
@@ -120,6 +124,42 @@ def live_for_class(class_id: int) -> sqlite3.Row | None:
         return conn.execute(
             "SELECT * FROM runs WHERE class_id = ? AND status = 'live'", (class_id,)
         ).fetchone()
+    finally:
+        conn.close()
+
+
+def past_grace(stamp: str | None, now: str) -> bool:
+    """True when `stamp` lies more than `GRACE_S` before `now` (exactly `GRACE_S` is still
+    inside), or is missing. Stamps are parsed, never compared as text: the real clock writes
+    milliseconds and a pinned one may not."""
+    if stamp is None:
+        return True
+    return datetime.fromisoformat(now) - datetime.fromisoformat(stamp) > timedelta(
+        seconds=GRACE_S
+    )
+
+
+def writable_for_class(class_id: int) -> sqlite3.Row | None:
+    """The run a student of the class may still write to: the live run, else the run that
+    ended last if it ended within `GRACE_S`, else None."""
+    conn = db.connect()
+    try:
+        live = conn.execute(
+            "SELECT * FROM runs WHERE class_id = ? AND status = 'live'", (class_id,)
+        ).fetchone()
+        if live is not None:
+            return live
+        ended = conn.execute(
+            "SELECT id, ended_at FROM runs WHERE class_id = ? AND status = 'ended'"
+            " AND ended_at IS NOT NULL",
+            (class_id,),
+        ).fetchall()
+        if not ended:
+            return None
+        last = max(ended, key=lambda r: (datetime.fromisoformat(r["ended_at"]), r["id"]))
+        if past_grace(last["ended_at"], db.now()):
+            return None
+        return conn.execute("SELECT * FROM runs WHERE id = ?", (last["id"],)).fetchone()
     finally:
         conn.close()
 

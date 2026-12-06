@@ -1,15 +1,15 @@
-"""The student's poll and moves. Who is asking comes from the bearer token alone: no route here
-takes a class, run or student id from the path, the query or the body."""
+"""The student's poll, moves and handout. Who is asking comes from the bearer token alone: no
+route here takes a class, run or student id from the path, the query or the body."""
 
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from pydantic import BaseModel, StrictInt
+from pydantic import BaseModel, Field, StrictInt, StrictStr
 
 from app import db
 from app.api.deps import Student, get_student
 from app.core.errors import Blocked
-from app.services import classes, members, runs, snapshot
+from app.services import answers, classes, members, runs, snapshot
 
 router = APIRouter(prefix="/api/student", tags=["student"])
 
@@ -24,6 +24,20 @@ class MoveIn(BaseModel):
 
 class OpenedIn(BaseModel):
     step_id: StrictInt
+
+
+SQLITE_INT_MAX = 2**63 - 1  # a larger id or seq could not even be looked up: 422, not 500
+
+
+class AnswerIn(BaseModel):
+    blank_id: Annotated[StrictInt, Field(ge=1, le=SQLITE_INT_MAX)]
+    value: StrictStr  # its length is the service's rule (`answers.MAX_VALUE_CHARS`)
+    seq: Annotated[StrictInt, Field(ge=0, le=SQLITE_INT_MAX)]
+
+
+class AnswersIn(BaseModel):
+    client: Annotated[StrictStr, Field(pattern=r"^[A-Za-z0-9_-]{8,64}$")]  # the tab's id
+    answers: Annotated[list[AnswerIn], Field(max_length=100)]
 
 
 def _live_run_id(student: Student) -> int:
@@ -77,3 +91,28 @@ def opened(body: OpenedIn, student: Me) -> Response:
     except LookupError:
         raise HTTPException(status_code=404, detail="That step isn't in this lesson") from None
     return Response(status_code=204)
+
+
+@router.get("/handout")
+def handout(student: Me) -> dict[str, Any]:
+    """The live run's handout with the student's own answers; the right answers only once the
+    teacher has released them. Step locks do not apply to the handout."""
+    run_id = _live_run_id(student)
+    try:
+        return answers.student_view(run_id, student.id)
+    except LookupError:
+        raise HTTPException(status_code=404, detail=answers.NO_HANDOUT) from None
+
+
+@router.post("/handout/answers")
+def save_answers(body: AnswersIn, student: Me) -> dict[str, list[int]]:
+    """Save blanks as the student types: `{saved, ignored}`. The run is the class's live one,
+    or the one that ended within `runs.GRACE_S`, so a last save typed before the end lands."""
+    run = runs.writable_for_class(student.class_id)
+    if run is None:
+        raise Blocked(NO_LIVE)
+    items = [(a.blank_id, a.value, a.seq) for a in body.answers]
+    try:
+        return answers.save(int(run["id"]), student.id, body.client, items)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from None

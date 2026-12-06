@@ -6,7 +6,10 @@ poll. Writers bump `runs.rev` in their own transaction, so the cache never needs
 on a write.
 
 The dict returned is shared between callers: read it, never mutate it. It holds no speaker
-notes: those are teacher-only (`GET /api/teacher/runs/{id}/notes`).
+notes: those are teacher-only (`GET /api/teacher/runs/{id}/notes`). It never holds a blank's
+answers either, released or not: only the handout's version, and whether the answers are out.
+A handout cannot change while a run of its lesson is live, so its version is safe to cache by
+the run's revision.
 """
 
 import sqlite3
@@ -30,6 +33,9 @@ def _build(conn: sqlite3.Connection, run_id: int) -> dict[str, Any]:
         (run_id,),
     ).fetchone()
     deck = decks.view(r["lesson_id"])
+    handout = conn.execute(
+        "SELECT version FROM handouts WHERE lesson_id = ?", (r["lesson_id"],)
+    ).fetchone()
     return {
         "id": r["id"],
         "rev": r["rev"],
@@ -52,6 +58,8 @@ def _build(conn: sqlite3.Connection, run_id: int) -> dict[str, Any]:
         "slides": [{"image": s["image"], "thumb": s["thumb"]} for s in deck["slides"]]
         if deck
         else [],
+        "handout": None if handout is None else {"version": handout["version"]},
+        "answers_released": r["answers_released_at"] is not None,
     }
 
 

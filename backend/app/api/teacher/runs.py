@@ -9,7 +9,7 @@ from pydantic import BaseModel
 
 from app.api.deps import get_teacher
 from app import db
-from app.services import dashboard, decks, runs, snapshot, timers
+from app.services import answers, dashboard, decks, runs, snapshot, timers
 
 router = APIRouter(prefix="/api/teacher/runs", tags=["teacher"])
 
@@ -148,3 +148,10 @@ def end(rid: int, tid: Teacher) -> dict[str, Any]:
 @router.post("/{rid}/reopen")
 def reopen(rid: int, tid: Teacher) -> dict[str, Any]:
     return _write(tid, rid, lambda: runs.reopen(rid))
+
+
+@router.post("/{rid}/release")
+def release(rid: int, tid: Teacher) -> dict[str, Any]:
+    """Release the run's answers (once; a second press changes nothing). Works on an ended
+    run."""
+    return _write(tid, rid, lambda: answers.release(rid))

@@ -409,3 +409,51 @@ def test_close_stretch_with_no_steps_is_blocked_not_an_error(world):
         c.close()
     with pytest.raises(errors.Blocked):
         runs.close_stretch(world.rid, None)
+
+
+# --- late writes: the run a class may still write to --------------------------------------------
+
+
+def test_writable_for_class_is_the_live_run(world):
+    assert runs.GRACE_S == 10
+    assert runs.writable_for_class(world.cid)["id"] == world.rid
+
+
+def test_writable_for_class_keeps_an_ended_run_for_ten_seconds(world, clock):
+    clock(0)
+    runs.end(world.rid)
+    for t in (9, 10):
+        clock(t)
+        assert runs.writable_for_class(world.cid)["id"] == world.rid
+    clock(11)
+    assert runs.writable_for_class(world.cid) is None
+
+
+def test_writable_for_class_prefers_the_live_run(world, clock):
+    clock(0)
+    runs.end(world.rid)
+    clock(2)
+    second = runs.start(world.tid, world.lid, world.cid)
+    assert runs.writable_for_class(world.cid)["id"] == second
+
+
+def test_writable_for_class_is_the_last_run_to_end(world, clock):
+    first = world.rid
+    clock(0)
+    runs.end(first)
+    second = runs.start(world.tid, world.lid, world.cid)
+    clock(1)
+    runs.end(second)
+    clock(2)
+    runs.reopen(first)
+    clock(3)
+    runs.end(first)  # the older run ended last
+    clock(12)
+    assert runs.writable_for_class(world.cid)["id"] == first
+    clock(14)
+    assert runs.writable_for_class(world.cid) is None
+
+
+def test_writable_for_class_without_runs_is_none(world):
+    other = classes.create(world.tid, "3B")
+    assert runs.writable_for_class(other) is None

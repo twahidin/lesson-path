@@ -34,3 +34,35 @@ def test_cache_entry_is_checked_against_started_at(world):
     finally:
         c.close()
     assert snapshot.run(world.rid)["current_slide"] == 2
+
+
+def test_snapshot_without_a_handout(world):
+    snap = snapshot.run(world.rid)
+    assert snap["handout"] is None and snap["answers_released"] is False
+
+
+def test_snapshot_carries_the_handout_version_and_release(with_handout):
+    from app.services import answers
+
+    w = with_handout()
+    before = snapshot.run(w.rid)
+    assert before["handout"] == {"version": w.handout["version"]} == {"version": 1}
+    assert before["answers_released"] is False
+    answers.release(w.rid)
+    after = snapshot.run(w.rid)
+    assert after is not before and after["rev"] == before["rev"] + 1
+    assert after["answers_released"] is True
+
+
+def test_snapshot_never_carries_an_answer(with_handout):
+    from app.services import answers
+    from docx_fixtures import two_blanks
+
+    w = with_handout(two_blanks("zebracorn", "quokkaline"))
+    for released in (False, True):
+        if released:
+            answers.release(w.rid)
+        snap = snapshot.run(w.rid)
+        assert snap["handout"] is not None and snap["answers_released"] is released
+        raw = str(snap).casefold()
+        assert "zebracorn" not in raw and "quokkaline" not in raw

@@ -597,3 +597,14 @@ def sample_handout() -> bytes:
     )
     doc.picture(png_bytes(), alt="A flowchart of a loop")
     return doc.to_bytes()
+
+
+def two_blanks(first: str = "for", second: str = "while") -> bytes:
+    """A teacher's copy of two sections with one highlighted answer each: `first`, then
+    `second`. Two blanks, in that reading order."""
+    doc = DocxBuilder()
+    doc.heading("Counting loops")
+    doc.paragraph("A ", hl(first), " loop repeats a block a fixed number of times.")
+    doc.heading("Condition loops")
+    doc.paragraph("A ", hl(second), " loop repeats as long as its condition is true.")
+    return doc.to_bytes()

@@ -19,6 +19,22 @@ def _clock_at(offset: timedelta) -> str:
 
 
 @pytest.fixture
+def clock():
+    """`clock(seconds)` pins `db.now()` to whole `seconds` after one instant captured when the
+    fixture was made, so +9 and +11 are exactly two seconds apart however slowly the test runs.
+    Returns the pinned stamp. The instant is the next whole second, so the pinned clock never
+    runs behind a stamp the real clock wrote while the test was set up."""
+    base = datetime.now(UTC).replace(microsecond=0) + timedelta(seconds=1)
+
+    def pin(seconds: int) -> str:
+        stamp = (base + timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        db.set_clock(lambda: stamp)
+        return stamp
+
+    return pin
+
+
+@pytest.fixture
 def clock_at():
     """`clock_at(timedelta(...))`: a `...Z` timestamp relative to the real now, for `db.set_clock`."""
     return _clock_at
@@ -141,6 +157,26 @@ def with_steps(world):
             {"type": "slides", "title": f"S{i}", "settings": {"first": 1, "last": 1}}
             for i in range(n)
         ])
+        world.rid = runs.start(world.tid, world.lid, world.cid)
+        return world
+
+    return build
+
+
+@pytest.fixture
+def with_handout(world):
+    """`with_handout(data=None)`: end the world's run, give its lesson a handout (by default
+    `two_blanks()`: "for", then "while") and start a fresh live run; returns `world` with `rid`
+    pointing at the new run and `handout` the teacher's view of the handout."""
+
+    def build(data: bytes | None = None):
+        from app.services import handouts, runs
+        from docx_fixtures import two_blanks
+
+        runs.end(world.rid)
+        world.handout = handouts.import_docx(
+            world.tid, world.lid, data if data is not None else two_blanks(), "loops.docx"
+        )
         world.rid = runs.start(world.tid, world.lid, world.cid)
         return world
 

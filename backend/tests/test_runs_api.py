@@ -94,6 +94,28 @@ def test_refusals_are_409_and_bad_values_422(api):
     assert c.put(f"/api/teacher/lessons/{lid}/steps", json={"steps": []}).status_code == 409
 
 
+def test_release_answers_the_run_once(api):
+    c, lid, cid = api
+    rid = c.post("/api/teacher/runs", json={"lesson_id": lid, "class_id": cid}).json()["id"]
+    before = c.get(f"{base(rid)}/live").json()["run"]
+    assert before["answers_released"] is False
+    r = c.post(f"{base(rid)}/release")
+    assert r.status_code == 200
+    run = r.json()["run"]
+    assert run["answers_released"] is True and run["rev"] == before["rev"] + 1
+    again = c.post(f"{base(rid)}/release").json()["run"]
+    assert again["answers_released"] is True and again["rev"] == run["rev"]  # no second bump
+
+
+def test_release_works_on_an_ended_run(api):
+    c, lid, cid = api
+    rid = c.post("/api/teacher/runs", json={"lesson_id": lid, "class_id": cid}).json()["id"]
+    c.post(f"{base(rid)}/end")
+    r = c.post(f"{base(rid)}/release")
+    assert r.status_code == 200
+    assert (r.json()["run"]["status"], r.json()["run"]["answers_released"]) == ("ended", True)
+
+
 def test_other_teachers_ids_are_404(api, helper_client):
     c, lid, cid = api
     rid = c.post("/api/teacher/runs", json={"lesson_id": lid, "class_id": cid}).json()["id"]
@@ -108,7 +130,7 @@ def test_other_teachers_ids_are_404(api, helper_client):
         ("post", "/goto", {"step": 0}), ("post", "/stretch", {"first": 0, "last": 1}),
         ("post", "/stretch/close", {}), ("post", "/timer", {"seconds": 60}),
         ("post", "/timer/extend", {"seconds": 60}), ("delete", "/timer", None),
-        ("post", "/end", None), ("post", "/reopen", None),
+        ("post", "/end", None), ("post", "/reopen", None), ("post", "/release", None),
     ]
     for method, path, body in calls:
         kw = {} if body is None else {"json": body}

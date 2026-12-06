@@ -27,7 +27,9 @@ def _parse(ts: str) -> datetime:
     return datetime.fromisoformat(ts)
 
 
-def _join(conn: sqlite3.Connection, run_id: int, student_id: int) -> None:
+def join(conn: sqlite3.Connection, run_id: int, student_id: int) -> None:
+    """Give the student their row in the run on the caller's write transaction, if they have
+    none yet. Never bumps a revision."""
     now = db.now()
     conn.execute(
         "INSERT OR IGNORE INTO run_members (run_id, student_id, joined_at, last_seen_at)"
@@ -52,7 +54,7 @@ def touch(run_id: int, student_id: int) -> None:
         if age < timedelta(seconds=HEARTBEAT_MIN_INTERVAL_S):
             return
     with db.transaction() as conn:
-        _join(conn, run_id, student_id)
+        join(conn, run_id, student_id)
         conn.execute(
             "UPDATE run_members SET last_seen_at = ? WHERE run_id = ? AND student_id = ?",
             (db.now(), run_id, student_id),
@@ -68,7 +70,7 @@ def move_self(run_id: int, student_id: int, position: int) -> None:
             raise Blocked(LEADING)
         if not run["stretch_first"] <= position <= run["stretch_last"] + 1:
             raise ValueError(NOT_IN_STRETCH)
-        _join(conn, run_id, student_id)
+        join(conn, run_id, student_id)
         now = db.now()
         conn.execute(
             "UPDATE run_members SET position = ?, position_first = ?, position_last = ?,"
@@ -96,7 +98,7 @@ def opened(run_id: int, student_id: int, step_id: int) -> None:
         run = runs.live_row(conn, run_id)
         if step_access(conn, run, step_id)[1] == "locked":
             raise Blocked(NOT_OPEN)
-        _join(conn, run_id, student_id)
+        join(conn, run_id, student_id)
         row = conn.execute(
             "SELECT opened_json FROM run_members WHERE run_id = ? AND student_id = ?",
             (run_id, student_id),
