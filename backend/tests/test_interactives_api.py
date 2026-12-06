@@ -70,7 +70,7 @@ def test_runtime_comes_before_the_pages_own_scripts(teacher_client, client, lid)
 
 
 def test_only_html_is_served_here(teacher_client, client):
-    sha = files.put(b"\x89PNG\r\n\x1a\n", "image/png")
+    sha = files.put(b"<p>x</p>", "image/png")  # valid UTF-8: only the mime check refuses it
     assert client.get(f"/api/interactives/{sha}").status_code == 404
     assert client.get(f"/api/interactives/{'0' * 64}").status_code == 404
     assert client.get("/api/interactives/not-a-hash").status_code == 404

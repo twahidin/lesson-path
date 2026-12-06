@@ -1,3 +1,7 @@
+import time
+
+import pytest
+
 from app.services import lesson_runtime as rt
 
 
@@ -40,3 +44,25 @@ def test_a_meta_after_the_first_script_is_not_taken_for_the_charset():
 def test_a_head_inside_a_leading_comment_is_skipped():
     out = rt.inject("<!-- <head> --><html><head></head></html>")
     assert out.index("</head>") > out.index("tlp-runtime") > out.index("<html>")
+
+
+def test_a_comment_after_the_doctype_does_not_swallow_the_tag():
+    html = (
+        "<!doctype html><!-- put scripts in <head> --><html><head><title>t</title>"
+        "<script>lesson.progress(1)</script>"
+    )
+    out = rt.inject(html)
+    assert out.index("-->") < out.index("tlp-runtime") < out.index("lesson.progress(1)")
+
+
+def test_doctype_then_comment_then_no_html_goes_after_the_doctype():
+    out = rt.inject("<!doctype html><!-- <head> --><p>x</p>")
+    assert out.startswith("<!doctype html>")
+    assert out.index("-->") < out.index("tlp-runtime") < out.index("<p>")
+
+
+@pytest.mark.parametrize("unit", ["<head ", "<html ", "<head><meta ", "<head><meta a='", "<!-- ", "<!doctype ", "<!doctype html><!-- "])
+def test_inject_is_linear_on_hostile_input(unit):
+    start = time.perf_counter()
+    rt.inject(unit * 200_000)
+    assert time.perf_counter() - start < 1.0

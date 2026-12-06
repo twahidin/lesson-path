@@ -162,10 +162,11 @@ SCRIPT: Final[str] = r"""(function () {
 
 TAG: Final[str] = '<script id="tlp-runtime">' + SCRIPT + "</script>"
 
-# Leading HTML comments (which may hold any text, `<head>` included) are skipped before any
-# placement search.
-_LEADING_COMMENTS = re.compile(r"(?:\s*<!--.*?-->)*", re.DOTALL)
-_HEAD = re.compile(r"<head(\s[^>]*)?>", re.IGNORECASE)
+# The prolog: comments (which may hold any text, `<head>` included) and doctypes, in any order,
+# are skipped before any placement search. A tag name never holds `<`, so a search that fails
+# ends at the next tag and no pattern rescans the rest of the file from each `<head `.
+_PROLOG = re.compile(r"\s*(?:(<!--.*?-->)|(<!doctype[^<>]*>))", re.DOTALL | re.IGNORECASE)
+_HEAD = re.compile(r"<head(?:\s[^<>]*)?>", re.IGNORECASE)
 # Where the charset-meta search inside the head stops: the head's end, the body, or the first
 # script, style or comment (past any of those a `<meta` may be text, or follow a page script).
 _HEAD_STOP = re.compile(r"</head\s*>|<body[\s>/]|<script[\s>/]|<style[\s>/]|<!--", re.IGNORECASE)
@@ -173,8 +174,7 @@ _HEAD_STOP = re.compile(r"</head\s*>|<body[\s>/]|<script[\s>/]|<style[\s>/]|<!--
 # an unquoted value never holds `<`, so a match attempt ends at the next tag (no quadratic scan).
 _META = re.compile(r"""<meta((?:\s+[^\s=<>/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>]+))?)*)\s*/?>""", re.IGNORECASE)
 _ATTR = re.compile(r"""([^\s=<>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+)))?""")
-_HTML = re.compile(r"<html(\s[^>]*)?>", re.IGNORECASE)
-_DOCTYPE = re.compile(r"\s*<!doctype[^>]*>", re.IGNORECASE)
+_HTML = re.compile(r"<html(?:\s[^<>]*)?>", re.IGNORECASE)
 
 
 def _declares_charset(attrs: str) -> bool:
@@ -211,8 +211,12 @@ def inject(html: str) -> str:
     looks for a tag already there: the file is stored as uploaded and injected only on the way
     out."""
     tag = TAG + "\n"
-    comments = _LEADING_COMMENTS.match(html)
-    start = comments.end() if comments else 0
+    start = 0
+    doctype = False
+    while m := _PROLOG.match(html, start):
+        start = m.end()
+        if m.group(2):
+            doctype = True
     head = _HEAD.search(html, start)
     if head:
         at = _charset_meta_end(html, head.end())
@@ -221,7 +225,6 @@ def inject(html: str) -> str:
     m = _HTML.search(html, start)
     if m:
         return html[: m.end()] + tag + html[m.end() :]
-    m = _DOCTYPE.match(html, start)
-    if m:
-        return html[: m.end()] + tag + html[m.end() :]
+    if doctype:  # after the whole prolog, so never inside a comment
+        return html[:start] + tag + html[start:]
     return tag + html
