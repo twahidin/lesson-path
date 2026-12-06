@@ -300,6 +300,24 @@ def test_a_half_match_must_be_the_only_one(lesson):
     ]
 
 
+def test_an_exact_match_wins_over_an_earlier_half_match(ended, conn):
+    """A new "while" paragraph comes first and half-matches the old "for" blank (both after
+    "a"); the "for" paragraph after it matches exactly, and keeps the students' answers."""
+    v1 = handouts.import_docx(ended.tid, ended.lid, _doc(("Loops", [
+        ["A ", hl("for"), " loop repeats."],
+    ])), "v1.docx")
+    old_for = _blank(v1, "for")["id"]
+    _answer(ended.rid, ended.sid, old_for, "for")
+    view = handouts.import_docx(ended.tid, ended.lid, _doc(("Loops", [
+        ["A ", hl("while"), " loop stops."],
+        ["A ", hl("for"), " loop repeats."],
+    ])), "v2.docx")
+    new_while, kept_for = view["blanks"]
+    assert (kept_for["id"], kept_for["answers"], kept_for["answered"]) == (old_for, ["for"], 1)
+    assert new_while["id"] != old_for and new_while["answers"] == ["while"]
+    assert view["report"] == []
+
+
 def test_reupload_reports_what_it_could_not_carry(lesson, conn):
     v1 = handouts.import_docx(lesson.tid, lesson.lid, _doc(
         ("Counting loops", [["A ", hl("for"), " loop repeats a block."]]),

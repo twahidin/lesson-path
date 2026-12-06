@@ -227,19 +227,26 @@ def _match_sections(old: list[str], new: list[str]) -> list[int | None]:
     return out
 
 
-def _match_blank(
-    blank: ReadBlank, section_id: int | None, unused: list[int], old: dict[int, sqlite3.Row]
-) -> int | None:
-    """The unused old blank `blank` carries on: one with the same text before and after it, in
-    the matching section and then anywhere; failing that, the only one with the same text
-    before or the same text after, in the same order of places."""
-    places = [unused]
-    if section_id is not None:
-        places.insert(0, [o for o in unused if old[o]["section_id"] == section_id])
+def _places(
+    section_id: int | None, unused: list[int], old: dict[int, sqlite3.Row]
+) -> list[list[int]]:
+    """Where to look for an old blank, in order: the matching section's, then all of them."""
+    if section_id is None:
+        return [unused]
+    return [[o for o in unused if old[o]["section_id"] == section_id], unused]
+
+
+def _exact(blank: ReadBlank, places: list[list[int]], old: dict[int, sqlite3.Row]) -> int | None:
+    """The first old blank with the same text before and after `blank`."""
     for place in places:
         for o in place:
             if old[o]["before_text"] == blank.before and old[o]["after_text"] == blank.after:
                 return o
+    return None
+
+
+def _half(blank: ReadBlank, places: list[list[int]], old: dict[int, sqlite3.Row]) -> int | None:
+    """The only old blank with the same text before or the same text after `blank`."""
     for place in places:
         hits = [
             o for o in place
@@ -280,25 +287,35 @@ def _replace(
     # 1. sections, by heading
     carried = _match_sections([s["heading"] for s in old_sections], [h for h, _ in sections])
 
-    # 2. blanks, in reading order
-    report: list[str] = []
+    # 2. blanks: first every exact match (same text before and after), then the half matches,
+    # each pass in reading order, so an early half match never takes a later blank's exact one
     where = {key: i for i, (_, blocks) in enumerate(sections) for key in _blank_refs(blocks)}
+
+    def old_section(blank: ReadBlank) -> int | None:
+        match = carried[where[blank.key]]
+        return old_sections[match]["id"] if match is not None else None
+
+    matched: dict[int, int] = {}  # new blank key -> old blank id
+    for find in (_exact, _half):
+        for blank in blanks:
+            if blank.key not in matched:
+                found = find(blank, _places(old_section(blank), unused, old), old)
+                if found is not None:
+                    matched[blank.key] = found
+                    unused.remove(found)
+
+    report: list[str] = []
     planned: list[_Planned] = []
     for blank in blanks:
-        found = _capped(blank.key, blank.answers, report)
-        section = where[blank.key]
-        match = carried[section]
-        old_id = _match_blank(
-            blank, old_sections[match]["id"] if match is not None else None, unused, old
-        )
+        final = _capped(blank.key, blank.answers, report)
+        old_id = matched.get(blank.key)
         if old_id is not None:
-            unused.remove(old_id)
             kept = old[old_id]
-            found = _merged(
-                blank.key, found, json.loads(kept["answers_json"]), bool(kept["match_case"]),
-                report,
+            final = _merged(
+                blank.key, final, json.loads(kept["answers_json"]),
+                bool(kept["match_case"]), report,
             )
-        planned.append(_Planned(blank, section, old_id, found))
+        planned.append(_Planned(blank, where[blank.key], old_id, final))
 
     # 3. old blanks the new file no longer has
     lost = [o for o in unused if answered.get(o)]
