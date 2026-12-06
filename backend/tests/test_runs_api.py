@@ -137,3 +137,28 @@ def test_other_teachers_ids_are_404(api, helper_client):
         assert getattr(h, method)(base(rid) + path, **kw).status_code == 404, path
     assert h.get("/api/teacher/runs").json() == []
     assert c.get(f"{base(rid)}/notes").status_code == 200
+
+
+def test_handout_detail_route(api, helper_client):
+    from docx_fixtures import two_blanks
+
+    c, lid, cid = api
+    r = c.put(
+        f"/api/teacher/lessons/{lid}/handout",
+        files={"file": ("l.docx", two_blanks(), "application/octet-stream")},
+    )
+    assert r.status_code == 200, r.text
+    rid = c.post("/api/teacher/runs", json={"lesson_id": lid, "class_id": cid}).json()["id"]
+    r = c.get(f"{base(rid)}/handout")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["released"] is False
+    assert [b["answers"] for b in body["blanks"]] == [["for"], ["while"]]
+    assert helper_client.get(f"{base(rid)}/handout").status_code == 404
+    assert c.get("/api/teacher/runs/99999/handout").status_code == 404
+
+
+def test_handout_detail_route_404_when_the_lesson_has_no_handout(api):
+    c, lid, cid = api
+    rid = c.post("/api/teacher/runs", json={"lesson_id": lid, "class_id": cid}).json()["id"]
+    assert c.get(f"{base(rid)}/handout").status_code == 404

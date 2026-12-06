@@ -7,6 +7,7 @@ import type { RunSnapshot } from '../../lib/types'
 import '../../styles/console.css'
 import ControlBar, { slideIndexes } from './ControlBar'
 import Dashboard from './Dashboard'
+import NotesDetail from './NotesDetail'
 import StretchPanel from './StretchPanel'
 import TimerPanel from './TimerPanel'
 import { useRunMove } from './useRunMove'
@@ -22,6 +23,8 @@ export default function RunPage() {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [confirmEnd, setConfirmEnd] = useState(false)
+  const [confirmRelease, setConfirmRelease] = useState(false)
+  const [showNotes, setShowNotes] = useState(false)
   const [notesFailed, setNotesFailed] = useState(false)
   const alive = useRef(true)
 
@@ -153,7 +156,31 @@ export default function RunPage() {
         </>
       )}
 
-      {dashboard && <Dashboard dashboard={dashboard} />}
+      {run.handout && (
+        <section className="card" aria-label="Handout answers">
+          {run.answers_released ? (
+            <p role="status">Answers released</p>
+          ) : (
+            <button type="button" className="btn" disabled={busy} onClick={() => setConfirmRelease(true)}>
+              Release answers
+            </button>
+          )}
+        </section>
+      )}
+
+      {dashboard && <Dashboard dashboard={dashboard} onDetails={() => setShowNotes(true)} />}
+      {showNotes && <NotesDetail rid={rid} onClose={() => setShowNotes(false)} />}
+
+      {confirmRelease && (
+        <ConfirmDialog
+          title="Release the answers?"
+          body="Students will see which answers are right, and their notes become read-only."
+          busy={busy}
+          confirmLabel="Release"
+          onCancel={() => setConfirmRelease(false)}
+          onConfirm={() => { setConfirmRelease(false); void write(() => api.teacher.runs.release(rid)) }}
+        />
+      )}
 
       {confirmEnd && (
         <ConfirmDialog

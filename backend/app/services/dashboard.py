@@ -9,7 +9,7 @@ from typing import Any
 
 from app import db
 from app.modules import REGISTRY
-from app.services import runs
+from app.services import answers, runs
 from app.services.members import ONLINE_WINDOW_S
 
 STUCK_AFTER_S = 300
@@ -20,7 +20,7 @@ def _parse(ts: str) -> datetime:
 
 
 def live(run_id: int) -> dict[str, Any]:
-    """`{students, steps, online, of}`. LookupError when the run does not exist."""
+    """`{students, steps, online, of, notes}`. LookupError when the run does not exist."""
     conn = db.connect()
     try:
         run = conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
@@ -37,8 +37,35 @@ def live(run_id: int) -> dict[str, Any]:
             "SELECT id, position, type, title FROM steps WHERE lesson_id = ? ORDER BY position",
             (run["lesson_id"],),
         ).fetchall()
+        blank_rows = conn.execute(
+            "SELECT b.id, b.answers_json, b.match_case FROM blanks b"
+            " JOIN handouts h ON h.id = b.handout_id WHERE h.lesson_id = ?",
+            (run["lesson_id"],),
+        ).fetchall()
+        filled_rows = (
+            conn.execute(
+                "SELECT student_id, blank_id, value FROM blank_answers"
+                " WHERE run_id = ? AND value <> ''",
+                (run_id,),
+            ).fetchall()
+            if blank_rows
+            else []
+        )
     finally:
         conn.close()
+
+    has_handout = bool(blank_rows)
+    blanks = {
+        b["id"]: (json.loads(b["answers_json"]), bool(b["match_case"])) for b in blank_rows
+    }
+    counts: dict[int, list[int]] = {}  # student id -> [filled, correct]
+    for a in filled_rows:
+        if a["blank_id"] not in blanks:
+            continue
+        accepted, match_case = blanks[a["blank_id"]]
+        c = counts.setdefault(a["student_id"], [0, 0])
+        c[0] += 1
+        c[1] += answers.is_correct(a["value"], accepted, match_case)
 
     now = _parse(db.now())
     live_now = run["status"] == "live"
@@ -49,7 +76,7 @@ def live(run_id: int) -> dict[str, Any]:
         if m is None:
             out.append({
                 "id": st["id"], "name": st["name"], "online": False, "view_step": None,
-                "done": False, "stuck": False,
+                "done": False, "stuck": False, "notes": None,
                 "steps": {str(s["id"]): "not_started" for s in step_rows},
             })
             continue
@@ -68,7 +95,7 @@ def live(run_id: int) -> dict[str, Any]:
         opened = set(json.loads(m["opened_json"]))
         out.append({
             "id": st["id"], "name": st["name"], "online": online, "view_step": view,
-            "done": done, "stuck": stuck,
+            "done": done, "stuck": stuck, "notes": None,
             "steps": {str(s["id"]): "opened" if s["id"] in opened else "not_started"
                       for s in step_rows},
         })
@@ -81,7 +108,21 @@ def live(run_id: int) -> dict[str, Any]:
             "id": s["id"], "position": s["position"], "type": s["type"], "title": s["title"],
             "summary": module.summary(statuses, len(out)) if module else {},
         })
+    notes = None
+    if has_handout:
+        total_filled = total_right = 0
+        for x in out:
+            filled, right = counts.get(x["id"], (0, 0))
+            x["notes"] = {"filled": filled, "correct": right}
+            total_filled += filled
+            total_right += right
+        notes = {
+            "blanks": len(blanks),
+            "filled_pct": answers.percent(total_filled, len(blanks) * len(out)),
+            "right_pct": answers.percent(total_right, total_filled),
+        }
     return {
+        "notes": notes,
         "students": out,
         "steps": steps,
         "online": sum(1 for x in out if x["online"]),

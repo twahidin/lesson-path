@@ -66,3 +66,19 @@ export interface AnswerItem {
   value: string
   seq: number
 }
+
+/** `GET /api/teacher/runs/{rid}/handout`: how the class did on each blank, in reading order.
+ *  `top_wrong` is the commonest wrong answer and the students who wrote it. */
+export interface RunNotesDetail {
+  released: boolean
+  blanks: {
+    id: number
+    number: number
+    section: string
+    answers: string[]
+    filled: number
+    correct: number
+    right_pct: number
+    top_wrong: { value: string; names: string[] } | null
+  }[]
+}

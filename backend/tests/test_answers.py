@@ -331,3 +331,58 @@ def test_student_view_without_a_handout_is_a_lookup_error(world):
     sid = students.add(world.cid, "Aisha")
     with pytest.raises(LookupError):
         answers.student_view(world.rid, sid)
+
+
+# ---------------------------------------------------------------------------------------------
+# The teacher's view of a run's notes
+
+
+def test_teacher_detail_has_no_answers_yet(live):
+    d = answers.teacher_detail(live.rid)
+    assert d["released"] is False
+    assert [(b["number"], b["answers"], b["filled"], b["correct"], b["right_pct"], b["top_wrong"])
+            for b in d["blanks"]] == [(1, ["for"], 0, 0, 0, None), (2, ["while"], 0, 0, 0, None)]
+    assert [b["section"] for b in d["blanks"]] == ["Counting loops", "Condition loops"]
+    assert [b["id"] for b in d["blanks"]] == [live.b1, live.b2]
+
+
+def test_teacher_detail_names_the_commonest_wrong_answer_and_its_writers(live):
+    ana, ben = live.sid, students.add(live.cid, "Ben")
+    cy, di = students.add(live.cid, "Cy"), students.add(live.cid, "Di")
+    for sid, value in [(ben, "While "), (ana, "WHILE"), (cy, "while"), (di, "for")]:
+        answers.save(live.rid, sid, TAB_A, [(live.b2, value, 1)])
+    answers.save(live.rid, ana, TAB_A, [(live.b1, "for", 1)])
+    d = answers.teacher_detail(live.rid)
+    b1, b2 = d["blanks"]
+    assert (b1["filled"], b1["correct"], b1["right_pct"], b1["top_wrong"]) == (1, 1, 100, None)
+    assert (b2["filled"], b2["correct"], b2["right_pct"]) == (4, 3, 75)
+    assert b2["top_wrong"] == {"value": "for", "names": ["Di"]}
+
+
+def test_teacher_detail_top_wrong_groups_by_the_normalised_value(live):
+    ana, ben = live.sid, students.add(live.cid, "Ben")
+    cy, di = students.add(live.cid, "Cy"), students.add(live.cid, "Di")
+    for n, (sid, value) in enumerate([(cy, "Whilst"), (ana, "whilst"), (ben, "WHILST"), (di, "do")]):
+        db.set_clock(lambda n=n: f"2026-12-06T09:00:0{n}Z")
+        answers.save(live.rid, sid, TAB_A, [(live.b2, value, 1)])
+    top = answers.teacher_detail(live.rid)["blanks"][1]["top_wrong"]
+    # Cy wrote it first, so its raw form is shown; the writers are sorted
+    assert top == {"value": "Whilst", "names": ["Aisha", "Ben", "Cy"]}
+
+
+def test_teacher_detail_ties_break_alphabetically(live):
+    ben = students.add(live.cid, "Ben")
+    answers.save(live.rid, live.sid, TAB_A, [(live.b2, "zed", 1)])
+    answers.save(live.rid, ben, TAB_A, [(live.b2, "alpha", 1)])
+    top = answers.teacher_detail(live.rid)["blanks"][1]["top_wrong"]
+    assert top == {"value": "alpha", "names": ["Ben"]}
+
+
+def test_teacher_detail_released_flag(live):
+    answers.release(live.rid)
+    assert answers.teacher_detail(live.rid)["released"] is True
+
+
+def test_teacher_detail_without_a_handout_is_a_lookup_error(world):
+    with pytest.raises(LookupError):
+        answers.teacher_detail(world.rid)

@@ -260,14 +260,62 @@ describe('RunPage dashboard', () => {
   it('shows the live dashboard the poll brings', async () => {
     mount({
       dashboard: {
-        students: [{ id: 1, name: 'Aisha', online: true, view_step: 1, done: false, stuck: false, steps: { '12': 'opened' } }],
+        students: [{ id: 1, name: 'Aisha', online: true, view_step: 1, done: false, stuck: false, steps: { '12': 'opened' }, notes: null }],
         steps: [{ id: 12, position: 1, type: 'slides', title: 'Explore', summary: { viewed: 1, of: 1 } }],
-        online: 1, of: 1,
+        online: 1, of: 1, notes: null,
       },
     })
     await ready()
     expect(await screen.findByText('1 of 1 online')).toBeInTheDocument()
     expect(screen.getByRole('table', { name: 'Students' })).toBeInTheDocument()
     expect(screen.getByText('Aisha')).toBeInTheDocument()
+  })
+})
+
+describe('RunPage releasing answers', () => {
+  it('has no Release button when the lesson has no handout', async () => {
+    mount()
+    await ready()
+    expect(screen.queryByRole('button', { name: 'Release answers' })).toBeNull()
+    expect(screen.queryByText('Answers released')).toBeNull()
+  })
+
+  it('goes through the confirm dialog, posts, and shows "Answers released"', async () => {
+    const world = mount({ run: runOf({ handout: { version: 1 } }) })
+    await ready()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Release answers' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('Release the answers?')).toBeInTheDocument()
+    expect(within(dialog).getByText('Students will see which answers are right, and their notes become read-only.')).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(posted(world, '/release')).toHaveLength(0)
+    await user.click(screen.getByRole('button', { name: 'Release answers' }))
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Release' }))
+    expect(await screen.findByText('Answers released')).toBeInTheDocument()
+    expect(posted(world, '/release')).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: 'Release answers' })).toBeNull()
+  })
+
+  it('shows "Answers released" and no button when already released', async () => {
+    mount({ run: runOf({ handout: { version: 1 }, answers_released: true }) })
+    await ready()
+    expect(screen.getByText('Answers released')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Release answers' })).toBeNull()
+  })
+
+  it('Details opens the notes by blank', async () => {
+    mount({
+      run: runOf({ handout: { version: 1 } }),
+      dashboard: {
+        students: [{ id: 1, name: 'Aisha', online: true, view_step: 1, done: false, stuck: false, steps: {}, notes: { filled: 1, correct: 0 } }],
+        steps: [], online: 1, of: 1, notes: { blanks: 2, filled_pct: 10, right_pct: 20 },
+      },
+      detail: { released: false, blanks: [{ id: 1, number: 3, section: 'S', answers: ['for'], filled: 5, correct: 2, right_pct: 40,
+        top_wrong: { value: 'while', names: ['Ana', 'Ben'] } }] },
+    })
+    await ready()
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Details' }))
+    expect(await screen.findByText('Blank 3 · 40% right · most common wrong: "while" (Ana, Ben)')).toBeInTheDocument()
   })
 })

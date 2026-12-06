@@ -103,6 +103,16 @@ def notes(rid: int, tid: Teacher) -> list[dict[str, Any]]:
     return [{"position": s["position"], "notes": s["notes"]} for s in deck["slides"]] if deck else []
 
 
+@router.get("/{rid}/handout")
+def handout(rid: int, tid: Teacher) -> dict[str, Any]:
+    """The run's notes for the teacher: each blank's accepted answers and how the class did."""
+    _owned(tid, rid)
+    try:
+        return answers.teacher_detail(rid)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="no handout") from None
+
+
 @router.post("/{rid}/move")
 def move(rid: int, body: MoveIn, tid: Teacher) -> dict[str, Any]:
     return _write(

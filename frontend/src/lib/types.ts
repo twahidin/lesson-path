@@ -149,6 +149,8 @@ export interface DashboardStudent {
   done: boolean
   stuck: boolean
   steps: Record<string, 'not_started' | 'opened'>
+  /** Handout blanks filled and right; null when the lesson has no handout. */
+  notes: { filled: number; correct: number } | null
 }
 
 /** The teacher's view of who is where (Task 14 fills it in). */
@@ -157,6 +159,8 @@ export interface Dashboard {
   steps: { id: number; position: number; type: string; title: string; summary: Record<string, unknown> }[]
   online: number
   of: number
+  /** The class's handout figures; null when the lesson has no handout. */
+  notes: { blanks: number; filled_pct: number; right_pct: number } | null
 }
 
 /** `GET /api/teacher/runs/{rid}/live`: `run` rides along only when its rev moved. */

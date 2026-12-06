@@ -1,6 +1,7 @@
 import { act } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import type { Dashboard, RunSnapshot, Step } from '../lib/types'
+import type { RunNotesDetail } from '../features/handout/types'
 import { ORIGIN, server } from './msw'
 
 export const slides = [1, 2, 3, 4, 5, 6].map((n) => ({ image: `/api/files/img${n}`, thumb: `/api/files/t${n}` }))
@@ -15,7 +16,7 @@ export const runOf = (over: Partial<RunSnapshot> = {}): RunSnapshot => ({
   current_slide: 1, stretch: null, timer: null, steps, slides, handout: null, answers_released: false,
   ...over,
 })
-export const dashboardOf = (): Dashboard => ({ students: [], steps: [], online: 0, of: 0 })
+export const dashboardOf = (): Dashboard => ({ students: [], steps: [], online: 0, of: 0, notes: null })
 
 export interface Call { method: string; path: string; body: unknown }
 
@@ -34,6 +35,8 @@ export interface RunWorld {
   notesFail: number
   /** What /live answers as the dashboard. */
   dashboard: Dashboard
+  /** What GET /handout answers (the per-blank notes). */
+  detail: RunNotesDetail
 }
 
 /** The server's side of a run: /live, /notes and every write. A write bumps the rev and
@@ -43,7 +46,7 @@ export function serveRun(over: Partial<RunWorld> = {}): RunWorld {
     run: runOf(),
     notes: slides.map((_, i) => ({ position: i + 1, notes: `Notes ${i + 1}` })),
     calls: [], refuse: null, delayMs: 0, liveRevs: [], muteLive: false, notesFail: 0,
-    dashboard: dashboardOf(), ...over,
+    dashboard: dashboardOf(), detail: { released: false, blanks: [] }, ...over,
   }
   const bump = (patch: Partial<RunSnapshot>) => { world.run = { ...world.run, ...patch, rev: world.run.rev + 1 } }
   const write = (suffix: string, method: 'post' | 'delete', apply: (b: any) => void) =>
@@ -70,6 +73,10 @@ export function serveRun(over: Partial<RunWorld> = {}): RunWorld {
         dashboard: world.dashboard,
       })
     }),
+    http.get(`${ORIGIN}/api/teacher/runs/9/handout`, () => {
+      world.calls.push({ method: 'GET', path: '/handout', body: null })
+      return HttpResponse.json(world.detail)
+    }),
     http.get(`${ORIGIN}/api/teacher/runs/9/notes`, () => {
       world.calls.push({ method: 'GET', path: '/notes', body: null })
       if (world.notesFail > 0) {
@@ -87,6 +94,7 @@ export function serveRun(over: Partial<RunWorld> = {}): RunWorld {
   write('/timer/extend', 'post', () => bump({}))
   write('/timer', 'delete', () => bump({ timer: null }))
   write('/end', 'post', () => bump({ status: 'ended' }))
+  write('/release', 'post', () => bump({ answers_released: true }))
   write('/reopen', 'post', () => bump({ status: 'live' }))
   return world
 }

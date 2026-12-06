@@ -20,7 +20,10 @@ function where(s: DashboardStudent, titles: Map<number, string>): string {
 
 /** Who is in the class, who is online and where each student is, one row per student and one
  *  column per step. Presentation only: the numbers come from the server's dashboard. */
-export default function Dashboard({ dashboard }: { dashboard: DashboardData }) {
+export default function Dashboard({
+  dashboard, onDetails,
+}: { dashboard: DashboardData; onDetails?: () => void }) {
+  const notes = dashboard.notes
   const titles = new Map(dashboard.steps.map((s) => [s.position, s.title]))
   return (
     <section className="card dash" aria-label="Class dashboard">
@@ -41,6 +44,14 @@ export default function Dashboard({ dashboard }: { dashboard: DashboardData }) {
                     <span className="dash-summary">{summaryText(st.summary)}</span>
                   </th>
                 ))}
+                {notes && (
+                  <th scope="col">
+                    <span className="dash-step">
+                      Notes: {notes.filled_pct}% filled, {notes.right_pct}% right
+                    </span>
+                    <button type="button" className="btn btn-small" onClick={onDetails}>Details</button>
+                  </th>
+                )}
               </tr>
             </thead>
             <tbody>
@@ -58,6 +69,11 @@ export default function Dashboard({ dashboard }: { dashboard: DashboardData }) {
                   {dashboard.steps.map((st) => (
                     <td key={st.id}>{s.steps[String(st.id)] === 'opened' ? 'Opened' : '—'}</td>
                   ))}
+                  {notes && (
+                    <td>
+                      {s.notes ? `${s.notes.filled} of ${notes.blanks} · ${s.notes.correct} right` : '—'}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>

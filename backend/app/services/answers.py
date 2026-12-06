@@ -184,3 +184,67 @@ def student_view(run_id: int, student_id: int) -> dict[str, Any]:
             for b in view["blanks"]
         }
     return out
+
+
+def percent(part: int, whole: int) -> int:
+    """`part` as a whole-number percentage of `whole`, halves rounded up; 0 when `whole` is 0."""
+    return 0 if whole == 0 else (part * 200 + whole) // (whole * 2)
+
+
+def teacher_detail(run_id: int) -> dict[str, Any]:
+    """The teacher's view of a run's notes:
+    `{released, blanks: [{id, number, section, answers, filled, correct, right_pct, top_wrong}]}`
+    with the blanks in reading order. `filled` counts students with a non-empty answer;
+    `top_wrong` is the commonest wrong value after `normalise` (ties broken alphabetically by
+    that value), as `{value, names}`: its first-written raw form and the sorted names of the
+    students who wrote it, or None when nothing wrong was written. The teacher may see the
+    accepted answers. `LookupError` when the run does not exist or its lesson has no handout."""
+    from app.services import handouts
+
+    conn = db.connect()
+    try:
+        run = _run_row(conn, run_id)
+        rows = conn.execute(
+            "SELECT a.blank_id, a.value, a.updated_at, s.id AS sid, s.name FROM blank_answers a"
+            " JOIN students s ON s.id = a.student_id WHERE a.run_id = ? AND a.value <> ''"
+            " ORDER BY a.updated_at, s.id",
+            (run_id,),
+        ).fetchall()
+    finally:
+        conn.close()
+    view = handouts.teacher_view(run["lesson_id"])
+    if view is None:
+        raise LookupError(NO_HANDOUT)
+    headings = {s["id"]: s["heading"] for s in view["sections"]}
+    by_blank: dict[int, list[Any]] = {}
+    for r in rows:
+        by_blank.setdefault(r["blank_id"], []).append(r)
+    out = []
+    for b in view["blanks"]:
+        given = by_blank.get(b["id"], [])
+        wrong: dict[str, list[Any]] = {}
+        right = 0
+        for r in given:
+            if is_correct(r["value"], b["answers"], b["match_case"]):
+                right += 1
+            else:
+                wrong.setdefault(normalise(r["value"], b["match_case"]), []).append(r)
+        top = None
+        if wrong:
+            key = min(wrong, key=lambda k: (-len(wrong[k]), k))
+            group = wrong[key]
+            top = {
+                "value": group[0]["value"],
+                "names": sorted((g["name"] for g in group), key=lambda n: (n.casefold(), n)),
+            }
+        out.append({
+            "id": b["id"],
+            "number": b["number"],
+            "section": headings.get(b["section_id"], ""),
+            "answers": list(b["answers"]),
+            "filled": len(given),
+            "correct": right,
+            "right_pct": percent(right, len(given)),
+            "top_wrong": top,
+        })
+    return {"released": run["answers_released_at"] is not None, "blanks": out}

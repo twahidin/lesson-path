@@ -1,11 +1,12 @@
 import { render, screen, within } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
 import type { Dashboard as DashboardData, DashboardStudent } from '../../lib/types'
 import Dashboard from './Dashboard'
 
 const student = (over: Partial<DashboardStudent>): DashboardStudent => ({
   id: 1, name: 'Aisha', online: true, view_step: 0, done: false, stuck: false,
-  steps: { '11': 'opened', '12': 'not_started' }, ...over,
+  steps: { '11': 'opened', '12': 'not_started' }, notes: null, ...over,
 })
 const data = (over: Partial<DashboardData> = {}): DashboardData => ({
   students: [
@@ -19,7 +20,7 @@ const data = (over: Partial<DashboardData> = {}): DashboardData => ({
     { id: 11, position: 0, type: 'slides', title: 'Intro', summary: { viewed: 4, of: 5 } },
     { id: 12, position: 1, type: 'slides', title: 'Explore', summary: { viewed: 3, of: 5 } },
   ],
-  online: 3, of: 5, ...over,
+  online: 3, of: 5, notes: null, ...over,
 })
 const row = (name: string) =>
   screen.getAllByRole('row').find((r) => r.querySelector('td')?.textContent?.startsWith(name)) as HTMLElement
@@ -78,5 +79,38 @@ describe('Dashboard', () => {
     render(<Dashboard dashboard={data({ students: [], online: 0, of: 0 })} />)
     expect(screen.getByText('0 of 0 online')).toBeInTheDocument()
     expect(screen.getByText('No students in this class yet.')).toBeInTheDocument()
+  })
+})
+
+describe('Dashboard notes column', () => {
+  const withNotes = () => data({
+    students: [
+      student({ notes: { filled: 8, correct: 6 } }),
+      student({ id: 2, name: 'Bo', notes: { filled: 0, correct: 0 } }),
+    ],
+    online: 2, of: 2,
+    notes: { blanks: 12, filled_pct: 70, right_pct: 82 },
+  })
+
+  it('shows "8 of 12 · 6 right" in a cell and the percentages in the header', () => {
+    render(<Dashboard dashboard={withNotes()} />)
+    const head = screen.getByRole('columnheader', { name: /^Notes:/ })
+    expect(head).toHaveTextContent('Notes: 70% filled, 82% right')
+    expect(within(row('Aisha')).getAllByRole('cell').at(-1)).toHaveTextContent('8 of 12 · 6 right')
+    expect(within(row('Bo')).getAllByRole('cell').at(-1)).toHaveTextContent('0 of 12 · 0 right')
+  })
+
+  it('Details calls onDetails', async () => {
+    const onDetails = vi.fn()
+    render(<Dashboard dashboard={withNotes()} onDetails={onDetails} />)
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Details' }))
+    expect(onDetails).toHaveBeenCalledTimes(1)
+  })
+
+  it('has no Notes column without a handout', () => {
+    render(<Dashboard dashboard={data()} />)
+    expect(screen.queryByRole('columnheader', { name: /Notes/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Details' })).toBeNull()
+    expect(screen.getAllByRole('columnheader')).toHaveLength(4)
   })
 })

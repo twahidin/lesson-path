@@ -1,6 +1,6 @@
 import { getToken, onUnauthorized, type Scope } from './auth'
 import { clientId } from './drafts'
-import type { AnswerItem, StudentHandoutData, TeacherHandout } from '../features/handout/types'
+import type { AnswerItem, RunNotesDetail, StudentHandoutData, TeacherHandout } from '../features/handout/types'
 import type {
   ClassDetail, ClassSummary, LessonDetail, LessonSummary, LiveRunRow, MemberSnapshot, RunLive,
   RunSnapshot, Step, StepInput, StudentRow, StudentState, TeacherAccount, TeacherMe,
@@ -248,6 +248,11 @@ export const api = {
         t<{ run: RunSnapshot }>('DELETE', `/api/teacher/runs/${rid}/timer`),
       end: (rid: number) => t<{ run: RunSnapshot }>('POST', `/api/teacher/runs/${rid}/end`),
       reopen: (rid: number) => t<{ run: RunSnapshot }>('POST', `/api/teacher/runs/${rid}/reopen`),
+      /** Release the answers: students see which are right and their notes turn read-only. */
+      release: (rid: number) => t<{ run: RunSnapshot }>('POST', `/api/teacher/runs/${rid}/release`),
+      /** How the class did on each blank. 404 when the lesson has no handout. */
+      handout: (rid: number, init?: RequestInit) =>
+        t<RunNotesDetail>('GET', `/api/teacher/runs/${rid}/handout`, undefined, init),
     },
   },
 }

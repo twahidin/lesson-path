@@ -195,9 +195,9 @@ def test_live_route_shape_and_rev(api_run):
     assert r.status_code == 200
     body = r.json()
     assert set(body) == {"server_time", "run", "dashboard"}
-    assert set(body["dashboard"]) == {"students", "steps", "online", "of"}
+    assert set(body["dashboard"]) == {"students", "steps", "online", "of", "notes"}
     assert set(body["dashboard"]["students"][0]) == {
-        "id", "name", "online", "view_step", "done", "stuck", "steps"}
+        "id", "name", "online", "view_step", "done", "stuck", "steps", "notes"}
     assert set(body["dashboard"]["steps"][0]) == {"id", "position", "type", "title", "summary"}
     same = c.get(f"/api/teacher/runs/{rid}/live?rev={body['run']['rev']}").json()
     assert set(same) == {"server_time", "dashboard"}
@@ -243,3 +243,76 @@ def test_stuck_counts_from_last_activity_not_joining(world, at, probe_step):
     at(400)
     members.touch(world.rid, sid)
     assert dashboard.live(world.rid)["students"][0]["stuck"] is False  # 200 s idle, 400 s joined
+
+
+# ---------------------------------------------------------------------------------------------
+# Notes: how much of the handout each student has filled, and how much of it is right
+
+
+def _write(rid, sid, blank_id, value, seq=1):
+    from app.services import answers
+
+    answers.save(rid, sid, "tab-aaaaaaaa", [(blank_id, value, seq)])
+
+
+def test_no_handout_means_no_notes(world, at):
+    at(0)
+    students.add(world.cid, "Ana")
+    d = dashboard.live(world.rid)
+    assert d["notes"] is None
+    assert d["students"][0]["notes"] is None
+
+
+def test_notes_counts_right_wrong_and_empty(with_handout, at):
+    from app.services import students as st
+
+    w = with_handout()  # blanks: "for", "while"
+    at(0)
+    ana, ben = st.add(w.cid, "Ana"), st.add(w.cid, "Ben")
+    st.add(w.cid, "Cy")  # on the roster, never answers
+    b1, b2 = [b["id"] for b in w.handout["blanks"]]
+    _write(w.rid, ana, b1, "  FOR ")  # right
+    _write(w.rid, ana, b2, "whilst")  # wrong
+    _write(w.rid, ben, b1, "   ")  # whitespace is stored empty: not filled
+    _write(w.rid, ben, b2, "while")  # right
+    d = dashboard.live(w.rid)
+    by = _by_name(d)
+    assert by["Ana"]["notes"] == {"filled": 2, "correct": 1}
+    assert by["Ben"]["notes"] == {"filled": 1, "correct": 1}
+    assert by["Cy"]["notes"] == {"filled": 0, "correct": 0}
+    # 3 filled of 2 blanks x 3 students = 50%; 2 right of 3 filled = 67%
+    assert d["notes"] == {"blanks": 2, "filled_pct": 50, "right_pct": 67}
+
+
+def test_notes_right_pct_is_zero_when_nothing_is_filled(with_handout, at):
+    w = with_handout()
+    at(0)
+    students.add(w.cid, "Ana")
+    assert dashboard.live(w.rid)["notes"] == {"blanks": 2, "filled_pct": 0, "right_pct": 0}
+
+
+def test_notes_follow_the_blanks_current_answers(with_handout, at):
+    w = with_handout()
+    at(0)
+    sid = students.add(w.cid, "Ana")
+    b1 = w.handout["blanks"][0]["id"]
+    _write(w.rid, sid, b1, "loop")
+    assert dashboard.live(w.rid)["students"][0]["notes"] == {"filled": 1, "correct": 0}
+    c = db.connect()
+    try:
+        c.execute("UPDATE blanks SET answers_json = '[\"loop\"]' WHERE id = ?", (b1,))
+    finally:
+        c.close()
+    assert dashboard.live(w.rid)["students"][0]["notes"] == {"filled": 1, "correct": 1}
+
+
+def test_saving_an_answer_changes_the_notes_without_a_revision_bump(with_handout, at):
+    from app.services import snapshot
+
+    w = with_handout()
+    at(0)
+    sid = students.add(w.cid, "Ana")
+    rev = snapshot.run(w.rid)["rev"]
+    _write(w.rid, sid, w.handout["blanks"][0]["id"], "for")
+    assert snapshot.run(w.rid)["rev"] == rev
+    assert dashboard.live(w.rid)["students"][0]["notes"] == {"filled": 1, "correct": 1}
