@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, ApiError } from '../../lib/api'
 import { getStudentMe } from '../../lib/auth'
+import { usePreloadSlides } from '../../lib/preload'
 import { PRODUCT_NAME } from '../../lib/product'
 import { useStudentPoll } from '../../lib/studentPoll'
 import type { MemberSnapshot, RunSnapshot, StudentState } from '../../lib/types'
@@ -47,6 +48,7 @@ function Lesson({ run, me, polls, apply }: {
   const ownMove = useRef(false)
   const headingRef = useRef<HTMLHeadingElement>(null)
   const setLookBack = (n: number | null) => { ownMove.current = true; setLookBackRaw(n) }
+  usePreloadSlides(run)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const sent = useRef(new Set<number>())

@@ -1,20 +1,17 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { change, runOf, serveRun, until, type RunWorld } from '../../test/runWorld'
+import { renderRoute } from '../../test/router'
 import RunPage from './RunPage'
 
 function mount(over: Partial<RunWorld> = {}) {
   const world = serveRun(over)
-  render(
-    <MemoryRouter initialEntries={['/teacher/runs/9']}>
-      <Routes>
-        <Route path="/teacher/runs/:rid" element={<RunPage />} />
-        <Route path="/teacher" element={<p>console home</p>} />
-      </Routes>
-    </MemoryRouter>,
-  )
+  renderRoute(<RunPage />, {
+    path: '/teacher/runs/:rid',
+    url: '/teacher/runs/9',
+    routes: [{ path: '/teacher', element: <p>console home</p> }],
+  })
   return world
 }
 const ready = async () => { await screen.findByText('Step 2 of 4 · Slide 1 of 2') }

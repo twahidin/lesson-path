@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useBlocker, useParams } from 'react-router-dom'
 import { api, ApiError } from '../../lib/api'
 import type { LessonDetail, Step } from '../../lib/types'
 import { MODULES, isStepType } from '../../modules/registry'
@@ -84,6 +84,10 @@ export default function LessonEditor() {
     return () => window.removeEventListener('beforeunload', warn)
   }, [dirty])
 
+  // Leaving this page with unsaved steps (a link, Back) asks first; the beforeunload warning
+  // above covers closing the tab.
+  const blocker = useBlocker(dirty)
+
   async function upload(file: File) {
     setUploading(true)
     setDeckError(null)
@@ -156,8 +160,21 @@ export default function LessonEditor() {
     <>
       <div className="page-head">
         <h1>{lesson.title}</h1>
-        <Link to="/teacher/lessons">All lessons</Link>
+        <Link to="/teacher/lessons">Lessons</Link>
       </div>
+      {blocker.state === 'blocked' && (
+        <div className="modal-backdrop">
+          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="leave-title">
+            <p id="leave-title">You have unsaved changes to the steps. Leave without saving?</p>
+            <div className="modal-actions">
+              <button type="button" className="btn btn-primary" autoFocus onClick={() => blocker.reset()}>
+                Stay
+              </button>
+              <button type="button" className="btn" onClick={() => blocker.proceed()}>Leave</button>
+            </div>
+          </div>
+        </div>
+      )}
       <StartPanel lessonId={lid} unsaved={dirty} />
       <DeckPanel deck={lesson.deck} busy={uploading} error={deckError} onUpload={upload} />
       <StepsEditor

@@ -1,10 +1,10 @@
-import { render, screen } from '@testing-library/react'
+import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { describe, expect, it } from 'vitest'
 import { lessonDetail } from '../../test/fixtures'
 import { ORIGIN, server } from '../../test/msw'
+import { renderRoute } from '../../test/router'
 import LessonEditor from './LessonEditor'
 import LiveNow from './LiveNow'
 
@@ -18,14 +18,11 @@ function mountEditor() {
     http.get(`${ORIGIN}/api/teacher/lessons/7`, () => HttpResponse.json(lessonDetail)),
     http.get(`${ORIGIN}/api/teacher/classes`, () => HttpResponse.json(classes)),
   )
-  render(
-    <MemoryRouter initialEntries={['/teacher/lessons/7']}>
-      <Routes>
-        <Route path="/teacher/lessons/:lid" element={<LessonEditor />} />
-        <Route path="/teacher/runs/:rid" element={<p>run console</p>} />
-      </Routes>
-    </MemoryRouter>,
-  )
+  renderRoute(<LessonEditor />, {
+    path: '/teacher/lessons/:lid',
+    url: '/teacher/lessons/7',
+    routes: [{ path: '/teacher/runs/:rid', element: <p>run console</p> }],
+  })
 }
 
 describe('Start with a class', () => {
@@ -63,14 +60,14 @@ describe('Live now', () => {
       expect(new URL(request.url).searchParams.get('live')).toBe('1')
       return HttpResponse.json([{ id: 5, lesson_id: 7, lesson_title: 'Photosynthesis', class_id: 1, class_name: '3A', started_at: 'x' }])
     }))
-    render(<MemoryRouter><LiveNow /></MemoryRouter>)
+    renderRoute(<LiveNow />)
     const link = await screen.findByRole('link', { name: 'Photosynthesis · 3A' })
     expect(link.getAttribute('href')).toBe('/teacher/runs/5')
   })
 
   it('shows nothing when no lesson is live', async () => {
     server.use(http.get(`${ORIGIN}/api/teacher/runs`, () => HttpResponse.json([])))
-    const { container } = render(<MemoryRouter><LiveNow /></MemoryRouter>)
+    const { container } = renderRoute(<LiveNow />)
     await new Promise((r) => setTimeout(r, 50))
     expect(container.textContent).toBe('')
   })

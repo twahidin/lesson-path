@@ -1,19 +1,17 @@
-import { render, screen, within } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ORIGIN, server } from '../../test/msw'
+import { renderRoute } from '../../test/router'
 import PinSheet from './PinSheet'
 
 function mount(students: object[]) {
   server.use(http.get(`${ORIGIN}/api/teacher/classes/7`, () =>
     HttpResponse.json({ id: 7, name: '3A', code: 'K7M2PQ', students })))
-  return render(
-    <MemoryRouter initialEntries={['/teacher/classes/7/pins']}>
-      <Routes><Route path="/teacher/classes/:cid/pins" element={<PinSheet />} /></Routes>
-    </MemoryRouter>,
-  )
+  return renderRoute(<PinSheet />, {
+    path: '/teacher/classes/:cid/pins', url: '/teacher/classes/7/pins',
+  })
 }
 
 const row = (id: number, name: string, pin: string) =>

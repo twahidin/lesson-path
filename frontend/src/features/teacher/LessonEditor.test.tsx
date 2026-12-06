@@ -1,21 +1,21 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { LessonDetail } from '../../lib/types'
 import { lessonDetail } from '../../test/fixtures'
 import { ORIGIN, server } from '../../test/msw'
+import { renderRoute } from '../../test/router'
 import LessonEditor from './LessonEditor'
 
 const NOTE = "Click animations show as the finished slide, and videos don't play."
 const URL7 = `${ORIGIN}/api/teacher/lessons/7`
 
-const mount = () => render(
-  <MemoryRouter initialEntries={['/teacher/lessons/7']}>
-    <Routes><Route path="/teacher/lessons/:lid" element={<LessonEditor />} /></Routes>
-  </MemoryRouter>,
-)
+const mount = () => renderRoute(<LessonEditor />, {
+  path: '/teacher/lessons/:lid',
+  url: '/teacher/lessons/7',
+  routes: [{ path: '/teacher/lessons', element: <p>lesson list</p> }],
+})
 const serve = (d: LessonDetail) => server.use(http.get(URL7, () => HttpResponse.json(d)))
 const withDeck = (deck: LessonDetail['deck'], steps: LessonDetail['steps'] = []): LessonDetail =>
   ({ ...lessonDetail, deck, steps })
@@ -329,6 +329,37 @@ describe('LessonEditor steps', () => {
     expect(leave()).toBe(false)
     await user.type(screen.getByLabelText('Step 1 title'), '!')
     expect(leave()).toBe(true)
+  })
+
+  describe('leaving with unsaved steps', () => {
+    const DIALOG = 'You have unsaved changes to the steps. Leave without saving?'
+
+    it('opens a dialog; Stay keeps the page and the edit, Leave goes to the lesson list', async () => {
+      serve(lessonDetail)
+      mount()
+      const user = userEvent.setup()
+      await user.type(await screen.findByLabelText('Step 1 title'), '!')
+      await user.click(screen.getByRole('link', { name: 'Lessons' }))
+      const dialog = await screen.findByRole('dialog')
+      expect(within(dialog).getByText(DIALOG)).toBeTruthy()
+      await user.click(within(dialog).getByRole('button', { name: 'Stay' }))
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect((screen.getByLabelText('Step 1 title') as HTMLInputElement).value).toMatch(/!$/)
+      expect(screen.queryByText('lesson list')).toBeNull()
+      await user.click(screen.getByRole('link', { name: 'Lessons' }))
+      await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Leave' }))
+      expect(await screen.findByText('lesson list')).toBeTruthy()
+    })
+
+    it('goes straight to the lesson list with nothing unsaved', async () => {
+      serve(lessonDetail)
+      mount()
+      const user = userEvent.setup()
+      await screen.findByLabelText('Step 1 title')
+      await user.click(screen.getByRole('link', { name: 'Lessons' }))
+      expect(await screen.findByText('lesson list')).toBeTruthy()
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
   })
 
   it('clears the unsaved warning after a successful save', async () => {

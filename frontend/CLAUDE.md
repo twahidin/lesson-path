@@ -24,7 +24,9 @@ one whole lesson: `e2e/lesson.spec.ts`).
   `api.test.ts` calls every function with stub arguments and fails on `class_id`, `run_id` or
   `student_id` in a path, query or body) and `api.teacher` (ids in the URL path).
 - **Routes:** `/` sign-in, `/learn` student (`RequireAuth scope="student"`), `/teacher/*` the
-  console, a lazy chunk so students never download it.
+  console, a lazy chunk so students never download it. Routes are objects under `createBrowserRouter`
+  (`src/App.tsx`; the console's are `teacherRoutes` in `features/teacher/index.tsx`), so pages may
+  use `useBlocker`; page tests mount through `renderRoute` (`src/test/router.tsx`).
 - **Product name** is `PRODUCT_NAME` in `src/lib/product.ts` (also in `backend/app/config.py`).
 - **Tests:** MSW with `onUnhandledRequest: "error"` (`src/test/msw.ts`; `recordAll()` answers
   any `/api/*` and records it). Every assertion must be able to fail.

@@ -1,4 +1,4 @@
-import { Link, Outlet, Route, Routes, useNavigate } from 'react-router-dom'
+import { Link, Outlet, useNavigate, useRoutes, type RouteObject } from 'react-router-dom'
 import { RequireAuth } from '../../components/RequireAuth'
 import { clearTeacherToken } from '../../lib/auth'
 import '../../styles/console.css'
@@ -55,24 +55,31 @@ function Home() {
   )
 }
 
+/** The console's routes, relative to `/teacher`. A new page is one more object here. */
+export const teacherRoutes: RouteObject[] = [
+  { path: 'login', element: <LoginPage /> },
+  {
+    element: <RequireAuth scope="teacher"><MeProvider><Outlet /></MeProvider></RequireAuth>,
+    children: [
+      { path: 'classes/:cid/pins', element: <PinSheet /> },
+      { path: 'runs/:rid/present', element: <PresenterPage /> },
+      {
+        element: <Console />,
+        children: [
+          { index: true, element: <Home /> },
+          { path: 'classes', element: <ClassesPage /> },
+          { path: 'classes/:cid', element: <ClassPage /> },
+          { path: 'lessons', element: <LessonsPage /> },
+          { path: 'lessons/:lid', element: <LessonEditor /> },
+          { path: 'runs/:rid', element: <RunPage /> },
+          { path: 'accounts', element: <AccountsPage /> },
+        ],
+      },
+    ],
+  },
+]
+
 /** Mounted lazily at /teacher/*, so students never download any of this. */
 export default function Teacher() {
-  return (
-    <Routes>
-      <Route path="login" element={<LoginPage />} />
-      <Route element={<RequireAuth scope="teacher"><MeProvider><Outlet /></MeProvider></RequireAuth>}>
-        <Route path="classes/:cid/pins" element={<PinSheet />} />
-        <Route path="runs/:rid/present" element={<PresenterPage />} />
-        <Route element={<Console />}>
-          <Route index element={<Home />} />
-          <Route path="classes" element={<ClassesPage />} />
-          <Route path="classes/:cid" element={<ClassPage />} />
-          <Route path="lessons" element={<LessonsPage />} />
-          <Route path="lessons/:lid" element={<LessonEditor />} />
-          <Route path="runs/:rid" element={<RunPage />} />
-          <Route path="accounts" element={<AccountsPage />} />
-        </Route>
-      </Route>
-    </Routes>
-  )
+  return useRoutes(teacherRoutes)
 }

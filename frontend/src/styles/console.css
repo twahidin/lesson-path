@@ -256,3 +256,39 @@ label.btn:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; 
 .dash-dot.is-online { background: var(--ok); border-color: var(--ok); }
 .dash-stuck { background: var(--warn-soft); }
 .dash-flag { color: var(--warn); }
+
+/* Presenter: the full-screen button sits in a corner, quiet until needed. */
+.presenter-fullscreen {
+  position: fixed;
+  left: 16px;
+  bottom: 16px;
+  padding: 6px 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.875rem;
+  opacity: 0.6;
+  cursor: pointer;
+}
+.presenter-fullscreen:hover, .presenter-fullscreen:focus-visible { opacity: 1; }
+
+/* A small confirmation dialog over the console. */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--scrim);
+  z-index: 10;
+}
+.modal {
+  max-width: 28rem;
+  padding: 20px 24px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+}
+.modal p { margin: 0 0 16px; }
+.modal-actions { display: flex; gap: 8px; justify-content: flex-end; }

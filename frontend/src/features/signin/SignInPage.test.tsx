@@ -1,23 +1,18 @@
-import { render, screen } from '@testing-library/react'
+import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { describe, expect, it } from 'vitest'
 import { getStudentMe, getStudentToken } from '../../lib/auth'
 import { ORIGIN, reply, server } from '../../test/msw'
+import { renderRoute } from '../../test/router'
 import SignInPage from './SignInPage'
 
 const CLASS = { class_name: '3A', students: [{ id: 11, name: 'Aisha' }, { id: 12, name: 'Ben' }] }
 
 function mount() {
-  return render(
-    <MemoryRouter initialEntries={['/']}>
-      <Routes>
-        <Route path="/" element={<SignInPage />} />
-        <Route path="/learn" element={<p>learn home</p>} />
-      </Routes>
-    </MemoryRouter>,
-  )
+  return renderRoute(<SignInPage />, {
+    path: '/', url: '/', routes: [{ path: '/learn', element: <p>learn home</p> }],
+  })
 }
 
 type User = ReturnType<typeof userEvent.setup>

@@ -1,21 +1,18 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { describe, expect, it } from 'vitest'
 import { getTeacherToken } from '../../lib/auth'
 import { ORIGIN, server } from '../../test/msw'
+import { renderRoute } from '../../test/router'
 import LoginPage from './LoginPage'
 
 function mount() {
-  return render(
-    <MemoryRouter initialEntries={['/teacher/login']}>
-      <Routes>
-        <Route path="/teacher/login" element={<LoginPage />} />
-        <Route path="/teacher" element={<p>console home</p>} />
-      </Routes>
-    </MemoryRouter>,
-  )
+  return renderRoute(<LoginPage />, {
+    path: '/teacher/login',
+    url: '/teacher/login',
+    routes: [{ path: '/teacher', element: <p>console home</p> }],
+  })
 }
 
 async function fill(user: ReturnType<typeof userEvent.setup>, name = 'joe', pw = 'hunter2') {

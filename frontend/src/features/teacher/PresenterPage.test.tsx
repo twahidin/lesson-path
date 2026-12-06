@@ -1,16 +1,14 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { act, fireEvent, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { serveRun, until, type RunWorld } from '../../test/runWorld'
+import { renderRoute } from '../../test/router'
 import PresenterPage from './PresenterPage'
 
 function mount(over: Partial<RunWorld> = {}) {
   const world = serveRun(over)
-  const view = render(
-    <MemoryRouter initialEntries={['/teacher/runs/9/present']}>
-      <Routes><Route path="/teacher/runs/:rid/present" element={<PresenterPage />} /></Routes>
-    </MemoryRouter>,
-  )
+  const view = renderRoute(<PresenterPage />, {
+    path: '/teacher/runs/:rid/present', url: '/teacher/runs/9/present',
+  })
   return { world, view }
 }
 const moves = (w: RunWorld) => w.calls.filter((c) => c.path === '/move').map((c) => c.body)
@@ -18,11 +16,11 @@ const moves = (w: RunWorld) => w.calls.filter((c) => c.path === '/move').map((c)
 afterEach(() => { vi.useRealTimers() })
 
 describe('PresenterPage', () => {
-  it('shows only the current slide, with no controls', async () => {
+  it('shows only the current slide, with no controls but Full screen', async () => {
     const { view } = mount()
     const img = await screen.findByAltText('Slide 2')
     expect(img.getAttribute('src')).toMatch(/\/api\/files\/img2$/)
-    expect(screen.queryAllByRole('button')).toHaveLength(0)
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Full screen'])
     expect(screen.queryAllByRole('heading')).toHaveLength(0)
     expect(view.container.querySelectorAll('img')).toHaveLength(1)
   })
@@ -100,5 +98,78 @@ describe('PresenterPage', () => {
     expect(screen.getByRole('status').textContent).toBe('This is the last step')
     await act(() => vi.advanceTimersByTimeAsync(600))
     expect(screen.queryByRole('status')).toBeNull()
+  })
+
+  describe('after the window regains focus', () => {
+    it('a click within 500 ms is the one that focused the window, so it does not move', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      const { world } = mount()
+      const img = await screen.findByAltText('Slide 2')
+      fireEvent.focus(window)
+      vi.advanceTimersByTime(400)
+      fireEvent.click(img)
+      await new Promise((r) => setTimeout(r, 50))
+      expect(moves(world)).toHaveLength(0)
+    })
+
+    it('a click 600 ms after does move', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      const { world } = mount()
+      const img = await screen.findByAltText('Slide 2')
+      fireEvent.focus(window)
+      vi.advanceTimersByTime(600)
+      fireEvent.click(img)
+      await until(() => { expect(moves(world)).toHaveLength(1) })
+    })
+
+    it('a key press right after focus still moves', async () => {
+      const { world } = mount()
+      await screen.findByAltText('Slide 2')
+      fireEvent.focus(window)
+      fireEvent.keyDown(window, { key: 'ArrowRight' })
+      await until(() => { expect(moves(world)).toHaveLength(1) })
+    })
+  })
+
+  describe('full screen', () => {
+    const setFullscreenElement = (el: Element | null) =>
+      Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => el })
+    afterEach(() => {
+      setFullscreenElement(null)
+      delete (document.documentElement as unknown as Record<string, unknown>).requestFullscreen
+      delete (document as unknown as Record<string, unknown>).exitFullscreen
+    })
+    const spies = () => {
+      const request = vi.fn().mockResolvedValue(undefined)
+      const exit = vi.fn().mockResolvedValue(undefined)
+      document.documentElement.requestFullscreen = request
+      document.exitFullscreen = exit
+      return { request, exit }
+    }
+
+    it('the key f and the Full screen button enter full screen, and neither moves the lesson', async () => {
+      const { request, exit } = spies()
+      const { world } = mount()
+      await screen.findByAltText('Slide 2')
+      fireEvent.keyDown(window, { key: 'f' })
+      expect(request).toHaveBeenCalledTimes(1)
+      fireEvent.click(screen.getByRole('button', { name: 'Full screen' }))
+      expect(request).toHaveBeenCalledTimes(2)
+      expect(exit).not.toHaveBeenCalled()
+      await new Promise((r) => setTimeout(r, 50))
+      expect(moves(world)).toHaveLength(0)
+    })
+
+    it('while full screen is on, they leave it instead', async () => {
+      const { request, exit } = spies()
+      setFullscreenElement(document.documentElement)
+      mount()
+      await screen.findByAltText('Slide 2')
+      fireEvent.keyDown(window, { key: 'f' })
+      expect(exit).toHaveBeenCalledTimes(1)
+      fireEvent.click(screen.getByRole('button', { name: 'Full screen' }))
+      expect(exit).toHaveBeenCalledTimes(2)
+      expect(request).not.toHaveBeenCalled()
+    })
   })
 })

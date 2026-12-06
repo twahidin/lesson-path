@@ -1,12 +1,12 @@
-import { render, screen } from '@testing-library/react'
+import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it } from 'vitest'
 import { ORIGIN, server } from '../../test/msw'
+import { renderRoute } from '../../test/router'
 import ClassesPage from './ClassesPage'
 
-const mount = () => render(<MemoryRouter><ClassesPage /></MemoryRouter>)
+const mount = () => renderRoute(<ClassesPage />)
 
 describe('ClassesPage', () => {
   it('creates a class and lists it', async () => {

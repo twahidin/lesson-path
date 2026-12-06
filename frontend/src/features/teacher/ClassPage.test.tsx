@@ -1,10 +1,10 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { describe, expect, it } from 'vitest'
 import type { ClassDetail, StudentRow } from '../../lib/types'
 import { ORIGIN, server } from '../../test/msw'
+import { renderRoute } from '../../test/router'
 import ClassPage from './ClassPage'
 
 const student = (id: number, name: string, extra: Partial<StudentRow> = {}): StudentRow => ({
@@ -18,15 +18,14 @@ function serve(initial: StudentRow[]) {
 }
 
 function mount() {
-  return render(
-    <MemoryRouter initialEntries={['/teacher/classes/7']}>
-      <Routes>
-        <Route path="/teacher/classes/:cid" element={<ClassPage />} />
-        <Route path="/teacher" element={<p>console home</p>} />
-        <Route path="/teacher/classes" element={<p>classes list</p>} />
-      </Routes>
-    </MemoryRouter>,
-  )
+  return renderRoute(<ClassPage />, {
+    path: '/teacher/classes/:cid',
+    url: '/teacher/classes/7',
+    routes: [
+      { path: '/teacher', element: <p>console home</p> },
+      { path: '/teacher/classes', element: <p>classes list</p> },
+    ],
+  })
 }
 
 const pasteRoster = async (user: ReturnType<typeof userEvent.setup>, text: string) => {

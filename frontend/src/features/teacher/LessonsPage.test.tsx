@@ -1,12 +1,12 @@
-import { render, screen } from '@testing-library/react'
+import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it } from 'vitest'
 import { ORIGIN, server } from '../../test/msw'
+import { renderRoute } from '../../test/router'
 import LessonsPage from './LessonsPage'
 
-const mount = () => render(<MemoryRouter><LessonsPage /></MemoryRouter>)
+const mount = () => renderRoute(<LessonsPage />)
 const row = { id: 7, title: 'Photosynthesis', updated_at: 't', step_count: 2, deck_status: 'ready' }
 
 describe('LessonsPage', () => {

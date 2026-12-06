@@ -1,19 +1,18 @@
-import { act, render, screen } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { act, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { onUnauthorized, setStudentToken, setTeacherToken } from '../lib/auth'
+import { renderRoute } from '../test/router'
 import { RequireAuth } from './RequireAuth'
 
 function mount(scope: 'student' | 'teacher') {
-  return render(
-    <MemoryRouter initialEntries={['/private']}>
-      <Routes>
-        <Route path="/" element={<p>sign-in page</p>} />
-        <Route path="/teacher/login" element={<p>login page</p>} />
-        <Route path="/private" element={<RequireAuth scope={scope}><p>secret</p></RequireAuth>} />
-      </Routes>
-    </MemoryRouter>,
-  )
+  return renderRoute(<RequireAuth scope={scope}><p>secret</p></RequireAuth>, {
+    path: '/private',
+    url: '/private',
+    routes: [
+      { path: '/', element: <p>sign-in page</p> },
+      { path: '/teacher/login', element: <p>login page</p> },
+    ],
+  })
 }
 
 describe('RequireAuth', () => {
