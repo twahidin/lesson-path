@@ -1,19 +1,25 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import type { Dashboard as DashboardData, DashboardStudent } from '../../lib/types'
+import type { Dashboard as DashboardData, DashboardCell, DashboardStudent } from '../../lib/types'
 import Dashboard from './Dashboard'
+
+const cell = (status: DashboardCell['status'], over: Partial<DashboardCell> = {}): DashboardCell => ({
+  status, progress: null, score: null, max: null, seconds: 0, ...over,
+})
+const OPENED = cell('opened')
+const NOT_STARTED = cell('not_started')
 
 const student = (over: Partial<DashboardStudent>): DashboardStudent => ({
   id: 1, name: 'Aisha', online: true, view_step: 0, done: false, stuck: false,
-  steps: { '11': 'opened', '12': 'not_started' }, notes: null, ...over,
+  steps: { '11': OPENED, '12': NOT_STARTED }, notes: null, ...over,
 })
 const data = (over: Partial<DashboardData> = {}): DashboardData => ({
   students: [
     student({}),
-    student({ id: 2, name: 'Bo', online: false, view_step: 1, steps: { '11': 'opened', '12': 'opened' } }),
-    student({ id: 3, name: 'Cy', online: false, view_step: null, steps: { '11': 'not_started', '12': 'not_started' } }),
-    student({ id: 4, name: 'Di', view_step: 2, done: true, steps: { '11': 'opened', '12': 'opened' } }),
+    student({ id: 2, name: 'Bo', online: false, view_step: 1, steps: { '11': OPENED, '12': OPENED } }),
+    student({ id: 3, name: 'Cy', online: false, view_step: null, steps: { '11': NOT_STARTED, '12': NOT_STARTED } }),
+    student({ id: 4, name: 'Di', view_step: 2, done: true, steps: { '11': OPENED, '12': OPENED } }),
     student({ id: 5, name: 'Ed', view_step: 1, stuck: true }),
   ],
   steps: [
@@ -53,6 +59,18 @@ describe('Dashboard', () => {
     expect(cells.map((c) => c.textContent)).toEqual(['Aisha online', 'Step 1 · Intro', 'Opened', '—'])
     expect(within(row('Bo')).getAllByRole('cell').slice(2).map((c) => c.textContent)).toEqual(['Opened', 'Opened'])
     expect(within(row('Cy')).getAllByRole('cell').slice(2).map((c) => c.textContent)).toEqual(['—', '—'])
+  })
+
+  it('reads each cell by its status, and a cell past opened still reads Opened until Task 14', () => {
+    render(<Dashboard dashboard={data({
+      students: [
+        student({ steps: { '11': cell('in_progress', { progress: 0.5 }), '12': cell('done', { progress: 1 }) } }),
+        student({ id: 2, name: 'Bo', steps: { '11': cell('not_started', { seconds: 0 }), '12': cell('opened', { seconds: 40 }) } }),
+      ],
+      online: 2, of: 2,
+    })} />)
+    expect(within(row('Aisha')).getAllByRole('cell').slice(2).map((c) => c.textContent)).toEqual(['Opened', 'Opened'])
+    expect(within(row('Bo')).getAllByRole('cell').slice(2).map((c) => c.textContent)).toEqual(['—', 'Opened'])
   })
 
   it('names a step with no title by its number, and puts the number before a title', () => {

@@ -7,7 +7,7 @@ from app import db
 from app.config import settings
 from app.core import security
 from app.main import app
-from app.services import jobs, snapshot, teachers
+from app.services import jobs, snapshot, step_states, teachers
 from fakes import InlineExecutor
 
 
@@ -50,9 +50,11 @@ def _db(tmp_path, monkeypatch):
     finally:
         c.close()
     snapshot.clear_cache()
+    step_states.clear_limits()  # a fresh database reuses run and student ids
     yield
     db.set_clock(None)
     snapshot.clear_cache()
+    step_states.clear_limits()
 
 
 @pytest.fixture(autouse=True)
@@ -161,6 +163,31 @@ def with_steps(world):
         return world
 
     return build
+
+
+INTERACTIVE_HTML = b"<!doctype html><title>Angles</title><p>Drag the arm.</p>"
+
+
+@pytest.fixture
+def interactive(world):
+    """End the world's run, give its lesson the steps [slides 1-3 "A", the interactive "Angles",
+    slides 4-5 "B"] and start a fresh live run on step 0, so the interactive is locked until the
+    class reaches it. Returns `world` with `rid` the new run, `steps` the three step ids, `iid`
+    the interactive's id and `sha` its file."""
+    from app.services import files, lessons, runs
+
+    runs.end(world.rid)
+    world.sha = files.put(INTERACTIVE_HTML, "text/html")
+    saved = lessons.replace_steps(world.tid, world.lid, [
+        {"type": "slides", "title": "A", "settings": {"first": 1, "last": 3}},
+        {"type": "interactive", "title": "Angles",
+         "settings": {"file": world.sha, "name": "angles.html"}},
+        {"type": "slides", "title": "B", "settings": {"first": 4, "last": 5}},
+    ])
+    world.steps = [s["id"] for s in saved]
+    world.iid = world.steps[1]
+    world.rid = runs.start(world.tid, world.lid, world.cid)
+    return world
 
 
 @pytest.fixture

@@ -9,6 +9,7 @@ from app import db
 from app import modules
 from app.core.errors import Blocked
 from app.modules import LessonContext
+from app.services import files
 
 MAX_TITLE = 80
 
@@ -124,7 +125,50 @@ def _context(conn: sqlite3.Connection, lesson_id: int) -> LessonContext:
         "SELECT status, slide_count FROM decks WHERE lesson_id = ?", (lesson_id,)
     ).fetchone()
     ready = row is not None and row["status"] == "ready"
-    return LessonContext(slide_count=int(row["slide_count"]) if ready else None)
+    return LessonContext(
+        slide_count=int(row["slide_count"]) if ready else None, file_mime=files.mime_of
+    )
+
+
+def _with_work(conn: sqlite3.Connection, lesson_id: int) -> set[int]:
+    """The lesson's steps that hold students' work: saved state, a report or an event."""
+    return {
+        r["step_id"]
+        for r in conn.execute(
+            "SELECT step_id FROM step_states"
+            " WHERE step_id IN (SELECT id FROM steps WHERE lesson_id = ?)"
+            " UNION SELECT step_id FROM interactive_events"
+            " WHERE step_id IN (SELECT id FROM steps WHERE lesson_id = ?)",
+            (lesson_id, lesson_id),
+        )
+    }
+
+
+def _keep_work(
+    conn: sqlite3.Connection,
+    lesson_id: int,
+    existing: dict[int, sqlite3.Row],
+    clean: list[tuple[int | None, str, str, str]],
+) -> None:
+    """Blocked when the new steps would remove a step that holds students' work, or change its
+    type. A removed step is named by its number in the lesson as saved; a retyped one by its
+    number in the steps being saved."""
+    worked = _with_work(conn, lesson_id)
+    if not worked:
+        return
+    kept = {sid for sid, *_ in clean if sid is not None}
+    removed = sorted(existing[sid]["position"] for sid in worked - kept)
+    if removed:
+        raise Blocked(
+            f"Step {removed[0] + 1} has students' work from an earlier lesson,"
+            " so it can't be removed"
+        )
+    for number, (sid, typ, _, _) in enumerate(clean, start=1):
+        if sid in worked and existing[sid]["type"] != typ:
+            raise Blocked(
+                f"Step {number} has students' work from an earlier lesson,"
+                " so its type can't be changed"
+            )
 
 
 def replace_steps(
@@ -132,7 +176,9 @@ def replace_steps(
 ) -> list[dict[str, Any]]:
     """Make the lesson's steps exactly `items`, in order. Every item is validated before
     anything is written (`StepInvalid` names the first bad one). An item with an `id` keeps that
-    step's row; one without is new; a step not mentioned is removed."""
+    step's row; one without is new; a step not mentioned is removed. A step that holds students'
+    work is never removed nor its type changed (`Blocked`); its title, place and settings may
+    change, so the teacher can fix an interactive's file."""
     get_owned(teacher_id, lesson_id)
     with db.transaction() as conn:
         if conn.execute(
@@ -141,8 +187,10 @@ def replace_steps(
             raise Blocked("End the live lesson before changing its steps")
         ctx = _context(conn, lesson_id)
         existing = {
-            r["id"]
-            for r in conn.execute("SELECT id FROM steps WHERE lesson_id = ?", (lesson_id,))
+            r["id"]: r
+            for r in conn.execute(
+                "SELECT id, position, type FROM steps WHERE lesson_id = ?", (lesson_id,)
+            )
         }
         clean: list[tuple[int | None, str, str, str]] = []
         seen: set[int] = set()
@@ -169,9 +217,10 @@ def replace_steps(
             except ValueError as e:
                 raise StepInvalid(i, str(e)) from None
             clean.append((sid, module.type, title, json.dumps(settings)))
+        _keep_work(conn, lesson_id, existing, clean)
         # Park kept rows on negative positions so reordering never trips UNIQUE(lesson_id, position).
         conn.execute("UPDATE steps SET position = -id WHERE lesson_id = ?", (lesson_id,))
-        for gone in existing - seen:
+        for gone in existing.keys() - seen:
             conn.execute("DELETE FROM steps WHERE id = ?", (gone,))
         now = db.now()
         for pos, (sid, typ, title, settings_json) in enumerate(clean):

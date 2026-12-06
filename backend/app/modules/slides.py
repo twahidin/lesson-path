@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from app.modules.base import LessonContext
+from app.modules.base import Cell, LessonContext
 
 
 def _is_int(v: Any) -> bool:
@@ -40,6 +40,6 @@ class SlidesModule:
             return f"Step {number} shows {plural} {rng}, but the deck has {ctx.slide_count}"
         return None
 
-    def summary(self, statuses: list[str], students: int) -> dict[str, Any]:
+    def summary(self, cells: list[Cell], students: int) -> dict[str, Any]:
         """`viewed`: students who have reached the step (any status but "not_started")."""
-        return {"viewed": sum(1 for s in statuses if s != "not_started"), "of": students}
+        return {"viewed": sum(1 for c in cells if c["status"] != "not_started"), "of": students}

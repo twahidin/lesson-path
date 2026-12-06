@@ -27,6 +27,11 @@ def _by_name(d):
     return {s["name"]: s for s in d["students"]}
 
 
+def _blank(status):
+    """A cell with nothing reported: what every slides step shows."""
+    return {"status": status, "progress": None, "score": None, "max": None, "seconds": 0}
+
+
 def test_roster_student_who_never_joined_is_listed_offline(world, at):
     at(0)
     students.add(world.cid, "bea")
@@ -38,7 +43,7 @@ def test_roster_student_who_never_joined_is_listed_offline(world, at):
     bea = _by_name(d)["bea"]
     step_ids = [s["id"] for s in d["steps"]]
     assert (bea["online"], bea["view_step"], bea["done"], bea["stuck"]) == (False, None, False, False)
-    assert bea["steps"] == {str(i): "not_started" for i in step_ids}
+    assert bea["steps"] == {str(i): _blank("not_started") for i in step_ids}
     assert (d["online"], d["of"]) == (1, 3)
 
 
@@ -112,8 +117,9 @@ def test_slides_summary_counts_viewed(world, at):
     assert d["steps"][0]["position"] == 0 and d["steps"][0]["type"] == "slides"
     assert d["steps"][0]["title"] == "A"
     aisha = _by_name(d)["Aisha"]
-    assert aisha["steps"] == {str(ids[0]): "opened", str(ids[1]): "opened"}
-    assert _by_name(d)["Cy"]["steps"] == {str(ids[0]): "not_started", str(ids[1]): "not_started"}
+    assert aisha["steps"] == {str(ids[0]): _blank("opened"), str(ids[1]): _blank("opened")}
+    assert _by_name(d)["Cy"]["steps"] == {
+        str(ids[0]): _blank("not_started"), str(ids[1]): _blank("not_started")}
 
 
 class _Probe:
@@ -121,8 +127,8 @@ class _Probe:
     label = "Probe"
     tracks_activity = True
 
-    def summary(self, statuses, students):
-        return {"n": len(statuses)}
+    def summary(self, cells, students):
+        return {"n": len(cells), "statuses": [c["status"] for c in cells]}
 
 
 @pytest.fixture
@@ -165,7 +171,7 @@ def test_stuck_needs_an_activity_tracking_module(world, at, probe_step):
     assert stuck_at(299) is False
     assert stuck_at(300) is False  # strictly more than 300 s
     assert stuck_at(301) is True
-    assert dashboard.live(world.rid)["steps"][2]["summary"] == {"n": 1}
+    assert dashboard.live(world.rid)["steps"][2]["summary"] == {"n": 1, "statuses": ["not_started"]}
 
     # offline is never stuck
     at(301 + 31)
@@ -316,3 +322,103 @@ def test_saving_an_answer_changes_the_notes_without_a_revision_bump(with_handout
     _write(w.rid, sid, w.handout["blanks"][0]["id"], "for")
     assert snapshot.run(w.rid)["rev"] == rev
     assert dashboard.live(w.rid)["students"][0]["notes"] == {"filled": 1, "correct": 1}
+
+
+# ---------------------------------------------------------------------------------------------
+# The interactive step: each student's cell, the class summary, and stuck
+
+
+def _report(w, sid, **kw):
+    from app.services import step_states
+
+    args = {"progress": None, "score": None, "completed": False, "events": [], "dropped": 0,
+            "seconds": 0}
+    args.update(kw)
+    step_states.report(w.rid, sid, w.iid, **args)
+
+
+def _cell(d, name, step_id):
+    return _by_name(d)[name]["steps"][str(step_id)]
+
+
+def test_interactive_cells_follow_what_each_student_did(interactive, at):
+    from app.services import step_states
+
+    w = interactive
+    at(0)
+    names = ("Ana", "Ben", "Cy", "Di", "Ed", "Flo", "Gus", "Hal", "Ivy")
+    ids = {n: students.add(w.cid, n) for n in names}
+    runs.go_to(w.rid, 1)
+    _report(w, ids["Ana"], progress=0.4, score=(3, 4), completed=True, seconds=95)
+    _report(w, ids["Ben"], progress=0.5)
+    step_states.save(w.rid, ids["Cy"], w.iid, {"a": 1})
+    _report(w, ids["Di"], events=[("tap", {})])
+    _report(w, ids["Ed"], score=(0, 10))
+    members.opened(w.rid, ids["Flo"], w.iid)
+    _report(w, ids["Gus"], progress=0.0)  # nothing done yet, and never marked opened
+    _report(w, ids["Hal"], seconds=30)  # on screen, with no calls: opened and time spent
+    d = dashboard.live(w.rid)
+    assert _cell(d, "Ana", w.iid) == {
+        "status": "done", "progress": 1.0, "score": 3, "max": 4, "seconds": 95}
+    assert _cell(d, "Ben", w.iid) == {
+        "status": "in_progress", "progress": 0.5, "score": None, "max": None, "seconds": 0}
+    assert _cell(d, "Cy", w.iid)["status"] == "in_progress"  # saved state
+    assert _cell(d, "Di", w.iid)["status"] == "in_progress"  # an event
+    assert _cell(d, "Ed", w.iid) == {
+        "status": "in_progress", "progress": None, "score": 0, "max": 10, "seconds": 0}
+    assert _cell(d, "Flo", w.iid) == _blank("opened")
+    assert _cell(d, "Gus", w.iid)["status"] == "not_started"
+    assert _cell(d, "Hal", w.iid) == {
+        "status": "opened", "progress": None, "score": None, "max": None, "seconds": 30}
+    assert _cell(d, "Ivy", w.iid) == _blank("not_started")
+    # a slides step beside it is untouched by the interactive's rows
+    assert _cell(d, "Ana", w.steps[0]) == _blank("not_started")
+
+
+def test_cells_are_per_run(interactive, at):
+    w = interactive
+    at(0)
+    sid = students.add(w.cid, "Ana")
+    runs.go_to(w.rid, 1)
+    _report(w, sid, completed=True)
+    runs.end(w.rid)
+    w.rid = runs.start(w.tid, w.lid, w.cid)
+    assert _cell(dashboard.live(w.rid), "Ana", w.iid) == _blank("not_started")
+
+
+def test_interactive_summary_on_the_dashboard(interactive, at):
+    w = interactive
+    at(0)
+    a, b, c = (students.add(w.cid, n) for n in ("Ana", "Ben", "Cy"))
+    runs.go_to(w.rid, 1)
+    _report(w, a, score=(7, 10), completed=True)
+    _report(w, b, score=(1, 2))
+    _report(w, c, progress=0.3)
+    steps = dashboard.live(w.rid)["steps"]
+    assert [s["type"] for s in steps] == ["slides", "interactive", "slides"]
+    assert steps[1]["summary"] == {"done": 1, "of": 3, "mean_score_pct": 60}
+    assert steps[0]["summary"] == {"viewed": 0, "of": 3}
+
+
+def test_stuck_on_an_interactive_after_5_idle_minutes(interactive, at):
+    w = interactive
+    sid = students.add(w.cid, "Ana")
+    at(0)
+    members.touch(w.rid, sid)
+    runs.go_to(w.rid, 1)
+    _report(w, sid, progress=0.2)
+
+    def stuck_at(seconds):
+        at(seconds)
+        members.touch(w.rid, sid)
+        return dashboard.live(w.rid)["students"][0]["stuck"]
+
+    assert stuck_at(300) is False
+    assert stuck_at(301) is True
+    at(301)
+    _report(w, sid, seconds=30)  # time on screen alone is not activity
+    assert dashboard.live(w.rid)["students"][0]["stuck"] is True
+    _report(w, sid, progress=0.3)
+    assert dashboard.live(w.rid)["students"][0]["stuck"] is False
+    assert stuck_at(601) is False
+    assert stuck_at(602) is True

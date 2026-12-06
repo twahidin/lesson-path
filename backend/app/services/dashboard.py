@@ -1,14 +1,16 @@
 """The teacher's live dashboard: every rostered student, where they are, and a per-step summary.
 
-Read-only. One query per table (run, roster, members, steps) however many students there are.
-Online status depends on the clock, not on a revision, so the route answers this every poll."""
+Read-only. One query per table (run, roster, members, steps, step states) however many students
+there are. Online status depends on the clock, not on a revision, so the route answers this
+every poll."""
 
 import json
+import sqlite3
 from datetime import datetime, timedelta
 from typing import Any
 
 from app import db
-from app.modules import REGISTRY
+from app.modules import REGISTRY, Cell
 from app.services import answers, runs
 from app.services.members import ONLINE_WINDOW_S
 
@@ -17,6 +19,30 @@ STUCK_AFTER_S = 300
 
 def _parse(ts: str) -> datetime:
     return datetime.fromisoformat(ts)
+
+
+def _cell(state: sqlite3.Row | None, opened: bool) -> Cell:
+    """A student's cell for one step: `done` when completed; `in_progress` with progress above
+    0, a score, saved state or a kept event; `opened` when opened (or on screen for a while);
+    else `not_started`."""
+    if state is None:
+        return {"status": "opened" if opened else "not_started", "progress": None,
+                "score": None, "max": None, "seconds": 0}
+    if state["completed_at"] is not None:
+        status = "done"
+    elif (
+        (state["progress"] or 0) > 0
+        or state["score"] is not None
+        or state["saved"]
+        or state["events"] > 0
+    ):
+        status = "in_progress"
+    elif opened or state["seconds"] > 0:
+        status = "opened"
+    else:
+        status = "not_started"
+    return {"status": status, "progress": state["progress"], "score": state["score"],
+            "max": state["max_score"], "seconds": state["seconds"]}
 
 
 def live(run_id: int) -> dict[str, Any]:
@@ -41,6 +67,12 @@ def live(run_id: int) -> dict[str, Any]:
             "SELECT b.id, b.answers_json, b.match_case FROM blanks b"
             " JOIN handouts h ON h.id = b.handout_id WHERE h.lesson_id = ?",
             (run["lesson_id"],),
+        ).fetchall()
+        # never the saved state itself: it can be 64 KB per student per step, every poll
+        state_rows = conn.execute(
+            "SELECT student_id, step_id, progress, score, max_score, completed_at, events,"
+            " seconds, state_json IS NOT NULL AS saved FROM step_states WHERE run_id = ?",
+            (run_id,),
         ).fetchall()
         filled_rows = (
             conn.execute(
@@ -67,6 +99,14 @@ def live(run_id: int) -> dict[str, Any]:
         c[0] += 1
         c[1] += answers.is_correct(a["value"], accepted, match_case)
 
+    states = {(r["student_id"], r["step_id"]): r for r in state_rows}
+
+    def cells(student_id: int, opened: set[int]) -> dict[str, Cell]:
+        return {
+            str(s["id"]): _cell(states.get((student_id, s["id"])), s["id"] in opened)
+            for s in step_rows
+        }
+
     now = _parse(db.now())
     live_now = run["status"] == "live"
     by_position = {s["position"]: REGISTRY.get(s["type"]) for s in step_rows}
@@ -77,7 +117,7 @@ def live(run_id: int) -> dict[str, Any]:
             out.append({
                 "id": st["id"], "name": st["name"], "online": False, "view_step": None,
                 "done": False, "stuck": False, "notes": None,
-                "steps": {str(s["id"]): "not_started" for s in step_rows},
+                "steps": cells(st["id"], set()),
             })
             continue
         online = live_now and now - _parse(m["last_seen_at"]) <= timedelta(seconds=ONLINE_WINDOW_S)
@@ -96,17 +136,16 @@ def live(run_id: int) -> dict[str, Any]:
         out.append({
             "id": st["id"], "name": st["name"], "online": online, "view_step": view,
             "done": done, "stuck": stuck, "notes": None,
-            "steps": {str(s["id"]): "opened" if s["id"] in opened else "not_started"
-                      for s in step_rows},
+            "steps": cells(st["id"], opened),
         })
 
     steps = []
     for s in step_rows:
         module = REGISTRY.get(s["type"])
-        statuses = [x["steps"][str(s["id"])] for x in out]
+        column = [x["steps"][str(s["id"])] for x in out]
         steps.append({
             "id": s["id"], "position": s["position"], "type": s["type"], "title": s["title"],
-            "summary": module.summary(statuses, len(out)) if module else {},
+            "summary": module.summary(column, len(out)) if module else {},
         })
     notes = None
     if has_handout:

@@ -260,7 +260,7 @@ describe('RunPage dashboard', () => {
   it('shows the live dashboard the poll brings', async () => {
     mount({
       dashboard: {
-        students: [{ id: 1, name: 'Aisha', online: true, view_step: 1, done: false, stuck: false, steps: { '12': 'opened' }, notes: null }],
+        students: [{ id: 1, name: 'Aisha', online: true, view_step: 1, done: false, stuck: false, steps: { '12': { status: 'opened', progress: null, score: null, max: null, seconds: 0 } }, notes: null }],
         steps: [{ id: 12, position: 1, type: 'slides', title: 'Explore', summary: { viewed: 1, of: 1 } }],
         online: 1, of: 1, notes: null,
       },

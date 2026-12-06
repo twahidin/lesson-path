@@ -1,4 +1,4 @@
-import type { Dashboard as DashboardData, DashboardStudent } from '../../lib/types'
+import type { Dashboard as DashboardData, DashboardCell, DashboardStudent } from '../../lib/types'
 
 /** The step's live summary in words. Slides report `viewed` of `of`; a step type without that
  *  shape shows nothing rather than a guess. */
@@ -11,6 +11,11 @@ function summaryText(summary: Record<string, unknown>): string {
  *  the step's 0-based position. */
 const stepLabel = (position: number, title: string | undefined) =>
   title ? `Step ${position + 1} · ${title}` : `Step ${position + 1}`
+
+/** A student's cell: "Opened" once they have reached the step, else a dash. (Task 14 gives each
+ *  step type its own cell.) */
+const cellText = (cell: DashboardCell | undefined) =>
+  cell && cell.status !== 'not_started' ? 'Opened' : '—'
 
 function where(s: DashboardStudent, titles: Map<number, string>): string {
   if (s.done) return 'Done'
@@ -67,7 +72,7 @@ export default function Dashboard({
                     {s.stuck && <strong className="dash-flag"> Stuck</strong>}
                   </td>
                   {dashboard.steps.map((st) => (
-                    <td key={st.id}>{s.steps[String(st.id)] === 'opened' ? 'Opened' : '—'}</td>
+                    <td key={st.id}>{cellText(s.steps[String(st.id)])}</td>
                   ))}
                   {notes && (
                     <td>

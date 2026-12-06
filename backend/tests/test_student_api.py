@@ -327,6 +327,214 @@ def test_save_for_a_class_that_never_ran_is_409(world, client):
     assert (r.status_code, r.json()["detail"]) == (409, NO_LIVE)
 
 
+# --- an interactive step: reports, saved state ---------------------------------------------------
+
+REPORT = f"{BASE}/steps/report"
+SAVE_STATE = f"{BASE}/steps/save"
+LOAD_STATE = f"{BASE}/steps/load"
+NOT_OPEN = "That step isn't open right now"
+
+
+@pytest.fixture
+def iw(interactive, client):
+    """The interactive world with the class on the interactive; `client` is signed in as Aisha."""
+    w = interactive
+    w.sid = students.add(w.cid, "Aisha")
+    client.headers["Authorization"] = f"Bearer {sessions.issue('student', w.sid)}"
+    w.client = client
+    runs.go_to(w.rid, 1)
+    return w
+
+
+def _state_row(w):
+    from app import db
+
+    c = db.connect()
+    try:
+        row = c.execute(
+            "SELECT * FROM step_states WHERE run_id = ? AND student_id = ? AND step_id = ?",
+            (w.rid, w.sid, w.iid),
+        ).fetchone()
+    finally:
+        c.close()
+    return None if row is None else dict(row)
+
+
+def test_interactive_routes_require_a_student_token(iw, teacher_client):
+    anon = TestClient(app)
+    for path, body in ((REPORT, {"step_id": iw.iid}), (SAVE_STATE, {"step_id": iw.iid, "state": 1}),
+                       (LOAD_STATE, {"step_id": iw.iid})):
+        assert anon.post(path, json=body).status_code == 401, path
+        assert teacher_client.post(path, json=body).status_code == 401, path
+
+
+def test_report_answers_204_and_is_stored(iw):
+    r = iw.client.post(REPORT, json={
+        "step_id": iw.iid, "progress": 0.5, "score": {"points": 3, "max": 4},
+        "events": [{"name": "tap", "data": {"x": 1}}, {"name": "tap"}], "dropped": 2,
+        "seconds": 12,
+    })
+    assert (r.status_code, r.content) == (204, b"")
+    row = _state_row(iw)
+    assert (row["progress"], row["score"], row["max_score"], row["completed_at"]) == (0.5, 3, 4, None)
+    assert (row["events"], row["dropped_events"], row["seconds"]) == (2, 2, 12)
+    assert iw.client.post(REPORT, json={"step_id": iw.iid, "completed": True}).status_code == 204
+    assert _state_row(iw)["progress"] == 1.0 and _state_row(iw)["completed_at"] is not None
+
+
+def test_report_drops_bad_events_instead_of_refusing_the_report(iw):
+    r = iw.client.post(REPORT, json={"step_id": iw.iid, "progress": 0.25, "events": [
+        {"name": "n" * 65, "data": 1}, {"name": 5, "data": 1}, {"data": 1},
+        {"name": "big", "data": "d" * 3000}, {"name": "ok", "data": 1},
+    ]})
+    assert r.status_code == 204
+    row = _state_row(iw)
+    assert (row["progress"], row["events"], row["dropped_events"]) == (0.25, 1, 4)
+
+
+def test_a_lone_surrogate_never_answers_500(iw):
+    raw = '{"step_id": %d, "events": [{"name": "\\ud800", "data": 1}, {"name": "x", "data": "\\udfff"}]}'
+    r = iw.client.post(REPORT, content=raw % iw.iid, headers={"Content-Type": "application/json"})
+    assert r.status_code == 204
+    assert (_state_row(iw)["events"], _state_row(iw)["dropped_events"]) == (0, 2)
+    raw = '{"step_id": %d, "state": "\\ud800"}'
+    r = iw.client.post(SAVE_STATE, content=raw % iw.iid, headers={"Content-Type": "application/json"})
+    assert r.status_code == 422
+
+
+def test_report_takes_at_most_50_events(iw):
+    def events(n):
+        return {"step_id": iw.iid, "events": [{"name": "e", "data": i} for i in range(n)]}
+
+    assert iw.client.post(REPORT, json=events(51)).status_code == 422
+    assert _state_row(iw) is None
+    assert iw.client.post(REPORT, json=events(50)).status_code == 204
+
+
+def test_report_seconds_are_0_to_120(iw):
+    from app import db
+
+    c = db.connect()
+    try:
+        before = c.execute(
+            "SELECT last_activity_at FROM run_members WHERE run_id = ? AND student_id = ?",
+            (iw.rid, iw.sid),
+        ).fetchone()
+    finally:
+        c.close()
+    assert before is None  # Aisha has not polled: no row, no activity
+    assert iw.client.post(REPORT, json={"step_id": iw.iid, "seconds": 30}).status_code == 204
+    assert _state_row(iw)["seconds"] == 30
+    r = iw.client.post(REPORT, json={"step_id": iw.iid, "seconds": 500})
+    assert r.status_code == 422 and "120" in r.json()["detail"]
+    for bad in (-1, 121, True, "30", 1.5):
+        assert iw.client.post(REPORT, json={"step_id": iw.iid, "seconds": bad}).status_code == 422
+    assert _state_row(iw)["seconds"] == 30
+
+
+@pytest.mark.parametrize("body", [
+    {"progress": 1.5}, {"progress": -0.1}, {"progress": "0.5"}, {"progress": True},
+    {"score": {"points": 1, "max": 0}}, {"score": {"points": 11, "max": 10}},
+    {"score": {"points": 1}}, {"score": 7}, {"completed": "yes"}, {"completed": 1},
+    {"dropped": -1}, {"dropped": True}, {"dropped": 10**7}, {"events": "x"},
+])
+def test_report_refuses_bad_figures(iw, body):
+    assert iw.client.post(REPORT, json={"step_id": iw.iid, **body}).status_code == 422
+    assert _state_row(iw) is None
+
+
+def test_step_ids_are_checked(iw):
+    from app import db
+
+    other = lessons.create(iw.tid, "Other")
+    with db.transaction() as conn:
+        foreign = conn.execute(
+            "INSERT INTO steps (lesson_id, position, type, title, settings_json, created_at)"
+            " VALUES (?, 0, 'slides', 'X', '{}', ?)", (other, db.now())).lastrowid
+    for path, extra in ((REPORT, {}), (SAVE_STATE, {"state": 1}), (LOAD_STATE, {})):
+        r = iw.client.post(path, json={"step_id": foreign, **extra})
+        assert (r.status_code, r.json()["detail"]) == (422, "That step isn't in this lesson"), path
+        for bad in (True, str(iw.iid), 2**63, 0, None):
+            assert iw.client.post(path, json={"step_id": bad, **extra}).status_code == 422, (path, bad)
+        assert iw.client.post(path, json=extra).status_code == 422, path
+
+
+def test_a_locked_step_answers_409(iw):
+    runs.go_to(iw.rid, 0)
+    for path, extra in ((REPORT, {"progress": 0.5}), (SAVE_STATE, {"state": 1}), (LOAD_STATE, {})):
+        r = iw.client.post(path, json={"step_id": iw.iid, **extra})
+        assert (r.status_code, r.json()["detail"]) == (409, NOT_OPEN), path
+    assert _state_row(iw) is None
+
+
+def test_the_step_just_left_takes_a_report_and_a_save(iw):
+    runs.move(iw.rid, "next", expected=(1, 0))  # the teacher's Next: the interactive is in review
+    assert iw.client.post(REPORT, json={"step_id": iw.iid, "progress": 0.8}).status_code == 204
+    r = iw.client.post(SAVE_STATE, json={"step_id": iw.iid, "state": {"done": [1, 2]}})
+    assert r.status_code == 204
+    assert iw.client.post(LOAD_STATE, json={"step_id": iw.iid}).json() == {"state": {"done": [1, 2]}}
+    assert _state_row(iw)["progress"] == 0.8
+
+
+def test_a_save_just_after_the_run_ends_is_kept(iw, clock):
+    clock(0)
+    runs.end(iw.rid)
+    clock(9)
+    r = iw.client.post(SAVE_STATE, json={"step_id": iw.iid, "state": {"v": 9}})
+    assert r.status_code == 204
+    clock(11)
+    r = iw.client.post(SAVE_STATE, json={"step_id": iw.iid, "state": {"v": 11}})
+    assert (r.status_code, r.json()["detail"]) == (409, NO_LIVE)
+    for path in (REPORT, LOAD_STATE):
+        r = iw.client.post(path, json={"step_id": iw.iid})
+        assert (r.status_code, r.json()["detail"]) == (409, NO_LIVE), path
+    assert _state_row(iw)["state_json"] == '{"v":9}'
+
+
+def test_save_and_load(iw):
+    r = iw.client.post(LOAD_STATE, json={"step_id": iw.iid})
+    assert (r.status_code, r.json()) == (200, {"state": None})
+    state = {"answers": ["a", 2, None, False], "page": 3}
+    r = iw.client.post(SAVE_STATE, json={"step_id": iw.iid, "state": state})
+    assert (r.status_code, r.content) == (204, b"")
+    assert iw.client.post(LOAD_STATE, json={"step_id": iw.iid}).json() == {"state": state}
+    assert iw.client.post(SAVE_STATE, json={"step_id": iw.iid}).status_code == 422  # no state
+
+
+def test_save_over_64_kb_answers_422(iw):
+    r = iw.client.post(SAVE_STATE, json={"step_id": iw.iid, "state": "x" * (64 * 1024 - 1)})
+    assert (r.status_code, r.json()["detail"]) == (422, "Saved state is over 64 KB")
+    assert iw.client.post(LOAD_STATE, json={"step_id": iw.iid}).json() == {"state": None}
+    r = iw.client.post(SAVE_STATE, json={"step_id": iw.iid, "state": "x" * (64 * 1024 - 2)})
+    assert r.status_code == 204
+
+
+def test_interactive_writes_take_the_run_from_the_students_class(iw):
+    cid = classes.create(iw.tid, "3B")
+    rid = runs.start(iw.tid, iw.lid, cid)
+    runs.go_to(rid, 1)
+    other = TestClient(app)
+    ben = students.add(cid, "Ben")
+    other.headers["Authorization"] = f"Bearer {sessions.issue('student', ben)}"
+    assert other.post(SAVE_STATE, json={"step_id": iw.iid, "state": "ben"}).status_code == 204
+    assert iw.client.post(SAVE_STATE, json={"step_id": iw.iid, "state": "aisha"}).status_code == 204
+    from app.services import step_states
+
+    assert step_states.load(rid, ben, iw.iid) == "ben"
+    assert step_states.load(iw.rid, iw.sid, iw.iid) == "aisha"
+    assert step_states.load(iw.rid, ben, iw.iid) is None
+
+
+def test_no_interactive_write_moves_a_revision(iw):
+    first = _state(iw.client).json()
+    run_rev, me_rev = first["run"]["rev"], first["me"]["rev"]
+    iw.client.post(REPORT, json={"step_id": iw.iid, "progress": 0.5, "events": [{"name": "a"}]})
+    iw.client.post(SAVE_STATE, json={"step_id": iw.iid, "state": 1})
+    iw.client.post(LOAD_STATE, json={"step_id": iw.iid})
+    again = _state(iw.client, run_rev=run_rev, me_rev=me_rev).json()
+    assert "run" not in again and "me" not in again
+
+
 # --- the route guard: a student's identity comes from the token, never from the path -----------
 
 def _student_operations(application):
@@ -402,9 +610,13 @@ def test_student_route_takes_no_ids():
     paths = {p for p, _, _ in _student_operations(app)}
     assert {
         f"{BASE}/state", f"{BASE}/move", f"{BASE}/opened", HANDOUT, SAVE,
+        REPORT, SAVE_STATE, LOAD_STATE,
     } <= paths  # not a vacuous loop
     # the walk really reaches the bodies, nested models included
-    assert {"position", "step_id", "client", "answers", "blank_id", "seq"} <= _body_fields(app)
+    assert {
+        "position", "step_id", "client", "answers", "blank_id", "seq",
+        "progress", "score", "points", "events", "name", "dropped", "seconds", "state",
+    } <= _body_fields(app)
     assert _path_parameters(app) == PATH_PARAMETER_EXCEPTIONS
     assert _id_fields(app) == []
 

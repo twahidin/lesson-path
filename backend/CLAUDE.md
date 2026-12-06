@@ -53,10 +53,12 @@ A service that must refuse an action for a reason the user can act on raises
 
 ## Step types: the module registry
 
-`app/modules/__init__.py` holds `REGISTRY`, the one place a step type is defined (`slides` today).
-A module (`modules/base.py`) provides `validate` (clean settings or `ValueError` with a message
-for the teacher), `problem` (a warning when saved settings no longer fit the lesson),
-`summary` (the dashboard's per-step figure) and `tracks_activity` (feeds "stuck"). Nothing else
+`app/modules/__init__.py` holds `REGISTRY`, the one place a step type is defined (`slides` and
+`interactive`). A module (`modules/base.py`) provides `validate` (clean settings or `ValueError`
+with a message for the teacher), `problem` (a warning when saved settings no longer fit the
+lesson), `summary` (the dashboard's per-step figure, from each student's `Cell`) and
+`tracks_activity` (feeds "stuck"). An interactive's per-student state lives in
+`services/step_states.py`; a step holding students' work is never removed nor retyped. Nothing else
 switches on a type name; an unknown stored type answers 500, so never rename or remove one that
 has shipped. The front end mirrors the list in `src/modules/registry.tsx`
 (`registry.test.ts` fails when they differ).

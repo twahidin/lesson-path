@@ -1,6 +1,7 @@
 import pytest
 
 from app import db
+from app.core.errors import Blocked
 from app.services import decks, lessons, teachers
 from fixtures import make_pptx
 
@@ -174,3 +175,134 @@ def test_missing_or_null_title_is_empty_and_a_non_dict_item_is_rejected(tl):
     assert [s["title"] for s in out] == ["", ""]
     with pytest.raises(lessons.StepInvalid):
         lessons.replace_steps(tid, lid, ["nope"])
+
+
+# --- interactive steps, and steps that hold students' work ---------------------------------------
+
+WORK_REMOVED = "Step 2 has students' work from an earlier lesson, so it can't be removed"
+WORK_RETYPED = "Step 2 has students' work from an earlier lesson, so its type can't be changed"
+
+
+def _interactive(sha, title="Angles", name="angles.html", **kw):
+    return {"type": "interactive", "title": title, "settings": {"file": sha, "name": name}, **kw}
+
+
+def test_an_interactive_step_needs_an_html_file(tl):
+    from app.services import files
+
+    tid, lid, _ = tl
+    page = files.put(b"<p>hi</p>", "text/html")
+    picture = files.put(b"\x89PNG not really", "image/png")
+    with pytest.raises(lessons.StepInvalid) as e:
+        lessons.replace_steps(tid, lid, [_slides(1, 2), _interactive(picture)])
+    assert (e.value.index, e.value.message) == (1, "Upload the interactive's HTML file")
+    (step,) = lessons.replace_steps(tid, lid, [_interactive(page)])
+    assert (step["type"], step["settings"]) == ("interactive", {"file": page, "name": "angles.html"})
+    assert lessons.problems(lid) == []
+
+
+def test_an_interactive_whose_file_row_is_gone_is_a_problem(tl):
+    from app.services import files
+
+    tid, lid, _ = tl
+    page = files.put(b"<p>hi</p>", "text/html")
+    lessons.replace_steps(tid, lid, [_slides(1, 2), _interactive(page)])
+    with db.transaction() as conn:
+        conn.execute("DELETE FROM files WHERE sha = ?", (page,))
+    assert lessons.problems(lid) == ["Step 2's interactive file is missing"]
+
+
+@pytest.fixture
+def worked(interactive):
+    """The interactive world after Aisha reported on the interactive (a `step_states` row and an
+    `interactive_events` row), with the run ended so the lesson can be edited."""
+    from app.services import runs, step_states, students
+
+    w = interactive
+    sid = students.add(w.cid, "Aisha")
+    runs.go_to(w.rid, 1)
+    step_states.report(w.rid, sid, w.iid, progress=0.5, score=None, completed=False,
+                       events=[("tap", {"x": 1})], dropped=0, seconds=3)
+    runs.end(w.rid)
+    return w
+
+
+def _count(table):
+    conn = db.connect()
+    try:
+        return conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+    finally:
+        conn.close()
+
+
+def _keep(w, *, interactive=None):
+    """The world's three steps sent back unchanged, by id; `interactive` replaces the middle."""
+    a, i, b = lessons.steps(w.lid)
+    mid = interactive if interactive is not None else {
+        "id": i["id"], "type": i["type"], "title": i["title"], "settings": i["settings"]}
+    return [
+        {"id": a["id"], "type": "slides", "title": "A", "settings": a["settings"]},
+        mid,
+        {"id": b["id"], "type": "slides", "title": "B", "settings": b["settings"]},
+    ]
+
+
+def test_a_step_with_work_cannot_be_removed(worked):
+    before = lessons.steps(worked.lid)
+    a, _, b = _keep(worked)
+    with pytest.raises(Blocked, match=WORK_REMOVED):
+        lessons.replace_steps(worked.tid, worked.lid, [a, b])
+    assert lessons.steps(worked.lid) == before
+
+
+def test_a_step_with_only_events_cannot_be_removed(worked):
+    with db.transaction() as conn:
+        conn.execute("DELETE FROM step_states")
+    assert _count("interactive_events") == 1
+    a, _, b = _keep(worked)
+    with pytest.raises(Blocked, match=WORK_REMOVED):
+        lessons.replace_steps(worked.tid, worked.lid, [a, b])
+
+
+def test_a_step_with_only_state_cannot_be_removed(worked):
+    with db.transaction() as conn:
+        conn.execute("DELETE FROM interactive_events")
+    assert _count("step_states") == 1
+    a, _, b = _keep(worked)
+    with pytest.raises(Blocked, match=WORK_REMOVED):
+        lessons.replace_steps(worked.tid, worked.lid, [a, b])
+
+
+def test_a_step_with_work_keeps_its_type(worked):
+    before = lessons.steps(worked.lid)
+    steps = _keep(worked)
+    steps[1] = {"id": worked.iid, "type": "slides", "title": "", "settings": {"first": 1, "last": 1}}
+    with pytest.raises(Blocked, match=WORK_RETYPED):
+        lessons.replace_steps(worked.tid, worked.lid, steps)
+    assert lessons.steps(worked.lid) == before
+
+
+def test_a_step_with_work_may_move_be_renamed_and_take_a_new_file(worked):
+    from app.services import files
+
+    fixed = files.put(b"<p>fixed</p>", "text/html")
+    a, _, b = _keep(worked)
+    mid = _interactive(fixed, title="Angles, fixed", name="angles-2.html", id=worked.iid)
+    saved = lessons.replace_steps(worked.tid, worked.lid, [mid, a, b])
+    assert saved[0]["id"] == worked.iid and saved[0]["position"] == 0
+    assert saved[0]["title"] == "Angles, fixed"
+    assert saved[0]["settings"] == {"file": fixed, "name": "angles-2.html"}
+    assert _count("step_states") == 1 and _count("interactive_events") == 1
+
+
+def test_steps_without_work_can_still_be_removed(worked):
+    _, mid, _ = _keep(worked)
+    (only,) = lessons.replace_steps(worked.tid, worked.lid, [mid])
+    assert only["id"] == worked.iid
+
+
+def test_deleting_a_lesson_with_work_still_succeeds(worked):
+    assert _count("step_states") == 1 and _count("interactive_events") == 1
+    lessons.delete(worked.tid, worked.lid)
+    for table in ("lessons", "steps", "runs", "step_states", "interactive_events"):
+        assert _count(table) == 0, table

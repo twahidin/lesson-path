@@ -140,7 +140,19 @@ export interface StudentState {
   me?: MemberSnapshot
 }
 
-/** One student on the teacher's dashboard. `view_step` is a 0-based step position or null. */
+/** One student's cell for one step. `progress` is 0 to 1; `score` and `max` are the last score
+ *  reported; `seconds` is the time the step was on the student's screen, as reported. A step
+ *  type that reports nothing fills in only `status`. */
+export interface DashboardCell {
+  status: 'not_started' | 'opened' | 'in_progress' | 'done'
+  progress: number | null
+  score: number | null
+  max: number | null
+  seconds: number
+}
+
+/** One student on the teacher's dashboard. `view_step` is a 0-based step position or null;
+ *  `steps` is keyed by step id. */
 export interface DashboardStudent {
   id: number
   name: string
@@ -148,7 +160,7 @@ export interface DashboardStudent {
   view_step: number | null
   done: boolean
   stuck: boolean
-  steps: Record<string, 'not_started' | 'opened'>
+  steps: Record<string, DashboardCell>
   /** Handout blanks filled and right; null when the lesson has no handout. */
   notes: { filled: number; correct: number } | null
 }

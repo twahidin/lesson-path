@@ -36,7 +36,9 @@ def test_create_list_rename_delete(teacher_client, lid):
 def test_detail_shape(teacher_client, lid, tmp_path):
     d = teacher_client.get(f"/api/teacher/lessons/{lid}").json()
     assert d == {"id": lid, "title": "Cells", "deck": None, "handout": None, "steps": [],
-                 "problems": [], "module_types": [{"type": "slides", "label": "Slides"}]}
+                 "problems": [], "module_types": [
+                     {"type": "slides", "label": "Slides"},
+                     {"type": "interactive", "label": "Interactive"}]}
     r = _upload(teacher_client, lid, tmp_path)
     assert r.status_code == 202
     d = teacher_client.get(f"/api/teacher/lessons/{lid}").json()
