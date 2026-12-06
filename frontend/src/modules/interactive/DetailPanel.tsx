@@ -113,7 +113,8 @@ export default function DetailPanel({ runId, step }: { runId: number; step: Dash
       </div>
       {open !== null && (
         <div id={eventsId}>
-          <Events runId={runId} stepId={step.id} student={value.students.find((s) => s.id === open) ?? { id: open, name: '' }} />
+          {/* Keyed by student: another student's events start from Loading, never from the last one's. */}
+          <Events key={open} runId={runId} stepId={step.id} student={value.students.find((s) => s.id === open) ?? { id: open, name: '' }} />
         </div>
       )}
       <h3 className="detail-sub">Events by name</h3>

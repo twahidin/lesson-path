@@ -108,6 +108,32 @@ describe('interactive DetailPanel', () => {
     expect(screen.queryByRole('list', { name: 'Events for Aisha' })).toBeNull()
   })
 
+  it("switching to another student never shows the last one's events under the new name", async () => {
+    let releaseBen = () => {}
+    const held = new Promise<void>((r) => { releaseBen = r })
+    serve()
+    server.use(http.get(`${ORIGIN}/api/teacher/runs/9/steps/14/students/:sid/events`, async ({ params }) => {
+      if (params.sid === '2') {
+        await held
+        return HttpResponse.json({ events: [{ name: 'ben-tap', data: null, at: '2026-12-06T10:00:09Z' }] })
+      }
+      return HttpResponse.json({ events: [{ name: 'aisha-tap', data: null, at: '2026-12-06T10:00:01Z' }] })
+    }))
+    render(<DetailPanel runId={9} step={step} />)
+    const user = userEvent.setup()
+    await screen.findByText('Aisha')
+    await user.click(screen.getAllByRole('button', { name: 'Events' })[0])
+    expect(await screen.findByRole('list', { name: 'Events for Aisha' })).toHaveTextContent('aisha-tap')
+    await user.click(screen.getAllByRole('button', { name: 'Events' })[0]) // Ben's: Aisha's reads Hide events
+    expect(screen.getByRole('button', { name: 'Hide events' })).toBe(
+      within(screen.getAllByRole('row')[2]).getByRole('button'))
+    expect(screen.queryByRole('list', { name: 'Events for Ben' })).toBeNull()
+    expect(screen.queryByText('aisha-tap')).toBeNull()
+    expect(screen.getByText('Loading…')).toBeInTheDocument()
+    releaseBen()
+    expect(await screen.findByRole('list', { name: 'Events for Ben' })).toHaveTextContent('ben-tap')
+  })
+
   it('says so for a student with no events', async () => {
     serve({ events: [] })
     render(<DetailPanel runId={9} step={step} />)
