@@ -425,7 +425,7 @@ class _Line:
 
     pieces: list[_Piece] = field(default_factory=list)
     extras: list = field(default_factory=list)  # _Picture, or a text box's w:txbxContent
-    # ("picture", TYPE) or ("equation", ""): each becomes a warning in pass 2
+    # ("picture", TYPE), ("equation", "") or ("heading", ""): each becomes a warning in pass 2
     notes: list[tuple[str, str]] = field(default_factory=list)
 
     def add(self, text: str, fmt: tuple[bool, bool, bool, bool]) -> None:
@@ -477,8 +477,13 @@ class _Reader:
         style = self._para_style(ppr)
         line = self._line(p, style.code)
         if style.level is not None and style.level <= 2:
+            # A section heading is a plain string and cannot hold a blank: its highlight stays
+            # visible text, so the teacher is told.
             heading = _collapse(_plain(line.pieces))
-            sink.append(_Entry(heading=heading, notes=line.notes) if heading else _Entry())
+            notes = line.notes
+            if any(p.hl and p.text.strip() for p in line.pieces):
+                notes = [("heading", ""), *notes]
+            sink.append(_Entry(heading=heading, notes=notes) if heading else _Entry())
         else:
             runs = _runs(line.pieces)
             if _has_content(runs):
@@ -890,12 +895,19 @@ def _sections(entries: list[_Entry]) -> tuple[list[tuple[str, list[dict]]], list
 
 
 def _warning(kind: str, detail: str, heading: str) -> str:
+    """The sentence for a note, placed by the heading of the section it falls in."""
+    if kind == "heading":
+        return (
+            f'The heading "{heading}" has highlighted text. Headings can\'t hold blanks, so '
+            "students will see it. Remove the highlight, or move the answer into the text below."
+        )
+    place = f'in "{heading}"' if heading else "before the first heading"
     if kind == "picture":
         return (
-            f'A picture in "{heading}" is a {detail} drawing, which browsers can\'t show. '
+            f"A picture {place} is in {detail} format, which browsers can't show. "
             "Save it as a PNG in Word and upload again."
         )
-    return f'An equation in "{heading}" can\'t be shown. Type it as text, or paste it as a picture.'
+    return f"An equation {place} can't be shown. Type it as text, or paste it as a picture."
 
 
 # ---------------------------------------------------------------------------------------------

@@ -54,11 +54,6 @@ from docx_fixtures import (
     without_numbering,
 )
 
-PICTURE_WARNING = (
-    'A picture in "{}" is a {} drawing, which browsers can\'t show. '
-    "Save it as a PNG in Word and upload again."
-)
-EQUATION_WARNING = 'An equation in "{}" can\'t be shown. Type it as text, or paste it as a picture.'
 
 
 def read(doc: DocxBuilder) -> ReadHandout:
@@ -241,6 +236,18 @@ def test_a_highlight_in_a_section_heading_stays_text():
     h = read(doc)
     assert [s.heading for s in h.sections] == ["Loops for beginners"]
     assert h.blanks == []
+    assert h.warnings == [
+        'The heading "Loops for beginners" has highlighted text. Headings can\'t hold blanks, so '
+        "students will see it. Remove the highlight, or move the answer into the text below.",
+        NO_ANSWERS,
+    ]
+
+
+def test_a_heading_without_a_highlight_gets_no_heading_warning():
+    doc = DocxBuilder()
+    doc.heading("Loops", hl("   "))
+    doc.paragraph("A ", hl("for"), " loop.")
+    assert read(doc).warnings == []
 
 
 # --- Rule 4: highlight ---------------------------------------------------------------------
@@ -579,8 +586,9 @@ def test_pictures_and_equations():
     assert len(h.images) == 3
 
     assert h.warnings == [
-        PICTURE_WARNING.format("Diagrams", "EMF"),
-        EQUATION_WARNING.format("Maths"),
+        'A picture in "Diagrams" is in EMF format, which browsers can\'t show. '
+        "Save it as a PNG in Word and upload again.",
+        'An equation in "Maths" can\'t be shown. Type it as text, or paste it as a picture.',
         NO_ANSWERS,
     ]
 
@@ -596,7 +604,25 @@ def test_old_embedded_objects_show_their_preview_or_a_warning():
     assert [b["t"] for b in out] == ["p", "img"]
     assert flat(out[0]["runs"]) == "See [picture not shown]"
     assert h.images[out[1]["src"]] == ReadImage(png, "image/png")
-    assert h.warnings[0] == PICTURE_WARNING.format("Old maths", "WMF")
+    assert h.warnings[0] == (
+        'A picture in "Old maths" is in WMF format, which browsers can\'t show. '
+        "Save it as a PNG in Word and upload again."
+    )
+
+
+def test_warnings_before_the_first_heading_name_the_place():
+    doc = DocxBuilder()
+    doc.picture(EMF_BYTES, content_type="image/x-emf", ext="emf")
+    doc.paragraph("Solve ", Xml(equation_xml()), ".")
+    doc.heading("Later")
+    doc.paragraph("A ", hl("for"), " loop.")
+    h = read(doc)
+    assert h.warnings == [
+        "A picture before the first heading is in EMF format, which browsers can't show. "
+        "Save it as a PNG in Word and upload again.",
+        "An equation before the first heading can't be shown. "
+        "Type it as text, or paste it as a picture.",
+    ]
 
 
 # --- Rule 11: bold and italic --------------------------------------------------------------
