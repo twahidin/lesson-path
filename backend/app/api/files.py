@@ -12,7 +12,13 @@ _SHA = re.compile(r"[0-9a-f]{64}")
 _HEADERS = {
     "Cache-Control": "public, max-age=31536000, immutable",
     "X-Content-Type-Options": "nosniff",
+    # the file is an image in an <img>; opened on its own it can run nothing
+    "Content-Security-Policy": "default-src 'none'; sandbox",
 }
+
+# Only these types are ever served. Anything else (HTML, SVG, the uploaded .pptx) answers 404, so
+# a file that was stored can never run script on the app's origin.
+SERVABLE: frozenset[str] = frozenset({"image/png"})
 
 
 @router.get("/api/files/{sha}")
@@ -24,6 +30,6 @@ def get_file(sha: str) -> FileResponse:
         raise HTTPException(404, "Not found")
     mime = files.mime_of(sha)
     path = files.path_of(sha)
-    if mime is None or not path.is_file():
+    if mime not in SERVABLE or not path.is_file():
         raise HTTPException(404, "Not found")
     return FileResponse(path, media_type=mime, headers=_HEADERS)

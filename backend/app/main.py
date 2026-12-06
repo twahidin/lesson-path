@@ -13,6 +13,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app import db
 from app.api import cors
 from app.api import files as files_api
+from app.api.limits import BodyLimitMiddleware
 from app.api import signin
 from app.api import student as student_api
 from app.api.teacher import accounts as teacher_accounts
@@ -117,6 +118,7 @@ async def _blocked(_: Request, exc: Blocked) -> JSONResponse:
 # CORS and the timer still stamp a compressed response. Responses under 1 KB (most polls) are
 # sent as they are.
 app.add_middleware(GZipMiddleware, minimum_size=1024)
+app.add_middleware(BodyLimitMiddleware, max_bytes=settings.max_body_mb * 1024 * 1024)
 cors.install(app)
 app.add_middleware(ProcessTimeMiddleware)   # added last, so outermost: it times preflights too
 

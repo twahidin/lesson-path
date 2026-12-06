@@ -53,3 +53,17 @@ def test_row_without_file_is_404(client, conn):
     sha = files.put(b"gone", "image/png")
     files.path_of(sha).unlink()
     assert client.get(f"/api/files/{sha}").status_code == 404
+
+
+def test_html_file_is_not_served(client):
+    sha = files.put(b"<script>1</script>", "text/html")
+    assert client.get(f"/api/files/{sha}").status_code == 404
+
+
+def test_png_is_served_sandboxed(client):
+    sha = files.put(b"png bytes", "image/png")
+    r = client.get(f"/api/files/{sha}")
+    assert r.status_code == 200
+    assert r.headers["content-security-policy"] == "default-src 'none'; sandbox"
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert "immutable" in r.headers["cache-control"]

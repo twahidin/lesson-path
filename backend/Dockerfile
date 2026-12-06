@@ -16,10 +16,14 @@ RUN apt-get update \
 
 WORKDIR /app
 COPY backend/pyproject.toml backend/constraints.txt ./
-COPY backend/app ./app
 # constraints.txt is `pip freeze` of a clean venv the suite passes in: the image installs exactly
-# those versions, not whatever is newest today.
-RUN pip install --no-cache-dir -c constraints.txt .
+# those versions, not whatever is newest today (a newer opentelemetry or a missing httpx2 raises
+# warnings, which the suite turns into errors). The dependencies are read from pyproject.toml
+# into their own layer, so editing app/ does not reinstall them.
+RUN python -c "import tomllib; p = tomllib.load(open('pyproject.toml', 'rb'))['project']; print('\\n'.join(p['dependencies']))" > requirements.txt \
+    && pip install --no-cache-dir -c constraints.txt -r requirements.txt
+COPY backend/app ./app
+RUN pip install --no-cache-dir --no-deps .
 
 ENV TLP_SOFFICE_PATH=soffice
 # The database and every uploaded or converted file live under /data. /data MUST be a mounted
@@ -30,10 +34,11 @@ ENV TLP_DATABASE_PATH=/data/tlp.sqlite TLP_FILES_DIR=/data/files
 RUN mkdir -p /data
 
 # One worker, one replica: job tables and caches are per-process. Never add --workers.
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port \"${PORT:-8000}\""]
 
 FROM runtime AS test
-RUN pip install --no-cache-dir -c constraints.txt ".[dev]"
+RUN python -c "import tomllib; p = tomllib.load(open('pyproject.toml', 'rb'))['project']; print('\\n'.join(p['optional-dependencies']['dev']))" > requirements-dev.txt \
+    && pip install --no-cache-dir -c constraints.txt -r requirements-dev.txt
 COPY backend/tests ./tests
 CMD ["python", "-m", "pytest", "-q", "-rs"]
 

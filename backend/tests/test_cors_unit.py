@@ -80,10 +80,10 @@ def test_a_cross_origin_response_exposes_content_disposition(client):
 # GZip sits inside CORS and the timer, so both still stamp a compressed response.
 
 
-def test_the_middleware_order_is_timer_then_cors_then_gzip():
+def test_the_middleware_order_is_timer_then_cors_then_body_limit_then_gzip():
     # user_middleware lists the outermost first
     assert [m.cls.__name__ for m in app.user_middleware] == [
-        "ProcessTimeMiddleware", "CORSMiddleware", "GZipMiddleware",
+        "ProcessTimeMiddleware", "CORSMiddleware", "BodyLimitMiddleware", "GZipMiddleware",
     ]
-    gz = app.user_middleware[2]
+    gz = app.user_middleware[3]
     assert gz.kwargs["minimum_size"] == 1024

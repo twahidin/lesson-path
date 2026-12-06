@@ -235,3 +235,46 @@ def test_real_libreoffice_converts_three_slides(tmp_path):
     assert [s.notes for s in out] == ["note A", "note C"]
     assert Image.open(io.BytesIO(out[0].png)).width == 1920
     assert Image.open(io.BytesIO(out[0].thumb)).width == 320
+
+
+def _alive(pid: int) -> bool:
+    """Running, not merely a zombie: in a container nothing reaps an orphan, and a killed one
+    stays listed as `Z` (it still answers `kill(pid, 0)`)."""
+    import os
+
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except OSError:  # no /proc (macOS): the signal probe above is all there is
+        return True
+    return state != "Z"
+
+
+def test_timeout_kills_the_whole_process_group(tmp_path):
+    import os
+    import time
+
+    pidfile = tmp_path / "pid"
+    started = time.monotonic()
+    with pytest.raises(subprocess.TimeoutExpired):
+        convert._run(["sh", "-c", f"sleep 60 & echo $! > {pidfile}; wait"], timeout=1)
+    # a plain kill of the shell leaves the grandchild holding the pipes, so this call would block
+    assert time.monotonic() - started < 10
+    pid = int(pidfile.read_text())
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline:
+        if not _alive(pid):
+            return
+        time.sleep(0.05)
+    os.kill(pid, 9)  # do not leak it if the assertion fails
+    pytest.fail("the grandchild survived the timeout")
+
+
+def test_failure_keeps_stderr():
+    with pytest.raises(subprocess.CalledProcessError) as e:
+        convert._run(["sh", "-c", "echo oops >&2; exit 3"], 5)
+    assert e.value.returncode == 3
+    assert b"oops" in e.value.stderr

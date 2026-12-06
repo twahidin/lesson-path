@@ -12,6 +12,8 @@ class Settings(BaseSettings):
     database_path: str = "./tlp.sqlite"
     files_dir: str = "./files"
     allowed_origins: str = "http://localhost:5173"
+    # the largest request body any route accepts (an upload is at most 50 MB, plus overhead)
+    max_body_mb: int = Field(default=51, ge=1)
     # The admin account, created or brought up to date at every start-up; an empty password
     # means no admin is seeded (and the server warns once).
     admin_username: str = "admin"

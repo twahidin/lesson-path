@@ -5,6 +5,8 @@ subprocesses; a background job calls it, so it may take a while. The fake draws 
 placeholder slides so tests and demos need neither tool."""
 import io
 import logging
+import os
+import signal
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -38,8 +40,24 @@ Converter = Callable[[Path, Path], list[ConvertedSlide]]
 
 
 def _run(args: list[str], timeout: int) -> None:
-    """The one place a subprocess starts. Tests replace it."""
-    subprocess.run(args, timeout=timeout, check=True, capture_output=True)
+    """The one place a subprocess starts. Tests replace it.
+
+    The child gets its own session, so a timeout kills the whole process group: LibreOffice
+    starts helper processes (`oosplash`, `soffice.bin`) that a plain kill would orphan."""
+    proc = subprocess.Popen(
+        args, start_new_session=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    )
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        proc.communicate()
+        raise
+    if proc.returncode != 0:
+        raise subprocess.CalledProcessError(proc.returncode, args, stdout, stderr)
 
 
 def _step(args: list[str]) -> None:
