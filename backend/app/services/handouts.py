@@ -22,7 +22,8 @@ from typing import Any
 from app import db
 from app.core.errors import Blocked
 from app.services import answers, files, lessons
-from app.services.docx_reader import ReadBlank, read_docx
+from app.services import answers as answers_mod
+from app.services.docx_reader import ReadBlank, blank_context, read_docx
 
 DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 LIVE = "End the live lesson before changing its handout"
@@ -402,6 +403,250 @@ def _replace(
         "DELETE FROM handout_sections WHERE handout_id = ? AND position < 0", (handout_id,)
     )
     return report + notes
+
+
+# ---------------------------------------------------------------------------------------------
+# Review edits
+
+BLANK_TEXT = "_____"
+
+
+def _handout_id(conn: sqlite3.Connection, teacher_id: int, lesson_id: int) -> int:
+    """The id of the lesson's handout; `LookupError` when the lesson is not the teacher's or has
+    none."""
+    _owner_check(conn, teacher_id, lesson_id)
+    row = conn.execute("SELECT id FROM handouts WHERE lesson_id = ?", (lesson_id,)).fetchone()
+    if row is None:
+        raise LookupError(f"lesson {lesson_id} has no handout")
+    return int(row["id"])
+
+
+def _section_row(conn: sqlite3.Connection, handout_id: int, section_id: int) -> sqlite3.Row:
+    row = conn.execute(
+        "SELECT id, blocks_json FROM handout_sections WHERE id = ? AND handout_id = ?",
+        (section_id, handout_id),
+    ).fetchone()
+    if row is None:
+        raise LookupError(f"section {section_id} not found")
+    return row
+
+
+def _touch(conn: sqlite3.Connection, handout_id: int, lesson_id: int, *, bump: bool) -> None:
+    now = db.now()
+    conn.execute(
+        "UPDATE handouts SET version = version + ?, updated_at = ? WHERE id = ?",
+        (1 if bump else 0, now, handout_id),
+    )
+    conn.execute("UPDATE lessons SET updated_at = ? WHERE id = ?", (now, lesson_id))
+
+
+def _refresh_contexts(conn: sqlite3.Connection, block: dict) -> None:
+    """Work out again the context of every blank in `block`."""
+    for blank in _blank_refs([block]):
+        before, after = blank_context(block, blank)
+        conn.execute(
+            "UPDATE blanks SET before_text = ?, after_text = ? WHERE id = ?",
+            (before, after, blank),
+        )
+
+
+def _view(lesson_id: int) -> dict[str, Any]:
+    view = teacher_view(lesson_id)
+    assert view is not None
+    return view
+
+
+def set_slides(
+    teacher_id: int, lesson_id: int, section_id: int, slides: list[int]
+) -> dict[str, Any]:
+    """Tick the deck's slides (1-based) a section goes with; returns the teacher view.
+    `LookupError` for a section that is not the teacher's, `ValueError` without a ready deck or
+    for a slide outside it, `Blocked` during a live run."""
+    with db.transaction() as conn:
+        handout_id = _handout_id(conn, teacher_id, lesson_id)
+        _section_row(conn, handout_id, section_id)
+        _refuse_while_live(conn, lesson_id)
+        deck = conn.execute(
+            "SELECT status, slide_count FROM decks WHERE lesson_id = ?", (lesson_id,)
+        ).fetchone()
+        if deck is None or deck["status"] != "ready":
+            raise ValueError("Upload the slides first")
+        count = int(deck["slide_count"])
+        if any(isinstance(n, bool) or not 1 <= n <= count for n in slides):
+            raise ValueError(f"Choose slides from 1 to {count}")
+        conn.execute(
+            "UPDATE handout_sections SET slides_json = ? WHERE id = ?",
+            (json.dumps(sorted(set(slides))), section_id),
+        )
+        _touch(conn, handout_id, lesson_id, bump=True)
+    return _view(lesson_id)
+
+
+def edit_blank(
+    teacher_id: int,
+    lesson_id: int,
+    blank_id: int,
+    *,
+    answers: list[str] | None,
+    match_case: bool | None,
+) -> dict[str, Any]:
+    """Set a blank's accepted answers and/or its match case (None leaves one as it is); allowed
+    during a live run, and the version stays. `ValueError` above 10 answers or for one over 200
+    characters."""
+    with db.transaction() as conn:
+        handout_id = _handout_id(conn, teacher_id, lesson_id)
+        row = conn.execute(
+            "SELECT match_case FROM blanks WHERE id = ? AND handout_id = ?",
+            (blank_id, handout_id),
+        ).fetchone()
+        if row is None:
+            raise LookupError(f"blank {blank_id} not found")
+        case = bool(row["match_case"]) if match_case is None else match_case
+        sets, values = [], []
+        if answers is not None:
+            kept: list[str] = []
+            seen: set[str] = set()
+            for answer in (a.strip() for a in answers):
+                if not answer:
+                    continue
+                if len(answer) > MAX_ANSWER_CHARS:
+                    raise ValueError(f"An answer can be at most {MAX_ANSWER_CHARS} characters")
+                key = answers_mod.normalise(answer, case)
+                if key not in seen:
+                    seen.add(key)
+                    kept.append(answer)
+            if len(kept) > MAX_ANSWERS:
+                raise ValueError(f"A blank can have at most {MAX_ANSWERS} answers")
+            sets.append("answers_json = ?")
+            values.append(json.dumps(kept))
+        if match_case is not None:
+            sets.append("match_case = ?")
+            values.append(int(match_case))
+        if sets:
+            conn.execute(f"UPDATE blanks SET {', '.join(sets)} WHERE id = ?", (*values, blank_id))
+            _touch(conn, handout_id, lesson_id, bump=False)
+    return _view(lesson_id)
+
+
+def _find_run(block: dict, matches) -> tuple[list[dict], int] | None:
+    for runs in _run_lists(block):
+        for i, run in enumerate(runs):
+            if matches(run):
+                return runs, i
+    return None
+
+
+def make_blank(
+    teacher_id: int, lesson_id: int, section_id: int, run_id: int, start: int, end: int
+) -> dict[str, Any]:
+    """Turn the selection `[start, end)` (code-point offsets into text run `run_id`, trimmed of
+    whitespace) into a blank whose one answer is the selected text. `LookupError` for a section
+    or run that is not there, `ValueError` for no selection, `Blocked` during a live run."""
+    with db.transaction() as conn:
+        handout_id = _handout_id(conn, teacher_id, lesson_id)
+        section = _section_row(conn, handout_id, section_id)
+        _refuse_while_live(conn, lesson_id)
+        blocks = json.loads(section["blocks_json"])
+        found = None
+        for block in blocks:
+            found = _find_run(block, lambda r: r.get("id") == run_id)
+            if found:
+                break
+        if not found:
+            raise LookupError(f"run {run_id} not found")
+        runs, i = found
+        run = runs[i]
+        text = run["text"]
+        if not 0 <= start <= end <= len(text):
+            raise ValueError("Select a word first")
+        while start < end and text[start].isspace():
+            start += 1
+        while end > start and text[end - 1].isspace():
+            end -= 1
+        if start == end:
+            raise ValueError("Select a word first")
+        selected = text[start:end]
+        if len(selected) > MAX_ANSWER_CHARS:
+            raise ValueError(f"An answer can be at most {MAX_ANSWER_CHARS} characters")
+        code = bool(run.get("code"))
+        cur = conn.execute(
+            "INSERT INTO blanks (handout_id, section_id, answers_json, code) VALUES (?, ?, ?, ?)",
+            (handout_id, section_id, json.dumps([selected]), int(code)),
+        )
+        blank_id = int(cur.lastrowid)  # type: ignore[arg-type]
+        style = {k: v for k, v in run.items() if k not in ("id", "text")}
+        pieces: list[dict] = []
+        if text[:start]:
+            pieces.append({**run, "text": text[:start]})
+        pieces.append({"blank": blank_id})
+        if text[end:]:
+            next_id = int(
+                conn.execute(
+                    "SELECT next_run_id FROM handouts WHERE id = ?", (handout_id,)
+                ).fetchone()[0]
+            )
+            conn.execute(
+                "UPDATE handouts SET next_run_id = ? WHERE id = ?", (next_id + 1, handout_id)
+            )
+            pieces.append({"id": next_id, "text": text[end:], **style})
+        runs[i : i + 1] = pieces
+        block = next(b for b in blocks if _find_run(b, lambda r: r.get("blank") == blank_id))
+        _refresh_contexts(conn, block)
+        conn.execute(
+            "UPDATE handout_sections SET blocks_json = ? WHERE id = ?",
+            (json.dumps(blocks), section_id),
+        )
+        _touch(conn, handout_id, lesson_id, bump=True)
+    return _view(lesson_id)
+
+
+def unblank(teacher_id: int, lesson_id: int, blank_id: int) -> dict[str, Any]:
+    """Turn a blank back into text: its first answer, or `_____` when it has none. `LookupError`
+    for a blank that is not the teacher's; `Blocked` during a live run, or when a student
+    answered it (an emptied answer is no one's work and goes with it)."""
+    with db.transaction() as conn:
+        handout_id = _handout_id(conn, teacher_id, lesson_id)
+        blank = conn.execute(
+            "SELECT section_id, answers_json, code FROM blanks WHERE id = ? AND handout_id = ?",
+            (blank_id, handout_id),
+        ).fetchone()
+        if blank is None:
+            raise LookupError(f"blank {blank_id} not found")
+        _refuse_while_live(conn, lesson_id)
+        if _answered(conn, handout_id).get(blank_id):
+            raise Blocked(
+                "Students have answered this blank in an earlier lesson, so it stays a blank"
+            )
+        section = _section_row(conn, handout_id, blank["section_id"])
+        blocks = json.loads(section["blocks_json"])
+        found = None
+        for block in blocks:
+            found = _find_run(block, lambda r: r.get("blank") == blank_id)
+            if found:
+                break
+        if not found:
+            raise LookupError(f"blank {blank_id} not found")
+        runs, i = found
+        first = json.loads(blank["answers_json"])
+        next_id = int(
+            conn.execute(
+                "SELECT next_run_id FROM handouts WHERE id = ?", (handout_id,)
+            ).fetchone()[0]
+        )
+        conn.execute("UPDATE handouts SET next_run_id = ? WHERE id = ?", (next_id + 1, handout_id))
+        restored: dict[str, Any] = {"id": next_id, "text": first[0] if first else BLANK_TEXT}
+        if blank["code"]:
+            restored["code"] = True
+        runs[i] = restored
+        conn.execute("DELETE FROM blank_answers WHERE blank_id = ? AND value = ''", (blank_id,))
+        conn.execute("DELETE FROM blanks WHERE id = ?", (blank_id,))
+        _refresh_contexts(conn, block)
+        conn.execute(
+            "UPDATE handout_sections SET blocks_json = ? WHERE id = ?",
+            (json.dumps(blocks), section["id"]),
+        )
+        _touch(conn, handout_id, lesson_id, bump=True)
+    return _view(lesson_id)
 
 
 # ---------------------------------------------------------------------------------------------

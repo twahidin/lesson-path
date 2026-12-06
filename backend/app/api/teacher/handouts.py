@@ -3,6 +3,7 @@ for review, remove it. The lesson id is checked against the caller; not theirs i
 
 from typing import Annotated, Any
 
+from pydantic import BaseModel
 from fastapi import APIRouter, Depends, HTTPException, Response, UploadFile
 
 from app.api.deps import get_teacher
@@ -66,3 +67,53 @@ def remove(lid: int, tid: Teacher) -> Response:
     except LookupError:
         raise _not_found() from None
     return Response(status_code=204)
+
+
+class SlidesBody(BaseModel):
+    slides: list[int]
+
+
+class BlankEdit(BaseModel):
+    answers: list[str] | None = None
+    match_case: bool | None = None
+
+
+class BlankMake(BaseModel):
+    section_id: int
+    run_id: int
+    start: int
+    end: int
+
+
+def _edit(call, *args, **kwargs) -> dict[str, Any]:
+    """Run a review edit: a missing id is 404, a bad value 422 (`Blocked` answers 409)."""
+    try:
+        return call(*args, **kwargs)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="not found") from None
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from None
+
+
+@router.put("/{lid}/handout/sections/{sid}/slides")
+def set_slides(lid: int, sid: int, body: SlidesBody, tid: Teacher) -> dict[str, Any]:
+    return _edit(handouts.set_slides, tid, lid, sid, body.slides)
+
+
+@router.patch("/{lid}/handout/blanks/{bid}")
+def edit_blank(lid: int, bid: int, body: BlankEdit, tid: Teacher) -> dict[str, Any]:
+    return _edit(
+        handouts.edit_blank, tid, lid, bid, answers=body.answers, match_case=body.match_case
+    )
+
+
+@router.post("/{lid}/handout/blanks")
+def make_blank(lid: int, body: BlankMake, tid: Teacher) -> dict[str, Any]:
+    return _edit(
+        handouts.make_blank, tid, lid, body.section_id, body.run_id, body.start, body.end
+    )
+
+
+@router.delete("/{lid}/handout/blanks/{bid}")
+def unblank(lid: int, bid: int, tid: Teacher) -> dict[str, Any]:
+    return _edit(handouts.unblank, tid, lid, bid)
