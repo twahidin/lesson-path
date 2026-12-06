@@ -509,6 +509,36 @@ def test_save_over_64_kb_answers_422(iw):
     assert r.status_code == 204
 
 
+def _nested(depth):
+    value = []
+    for _ in range(depth):
+        value = [value]
+    return value
+
+
+@pytest.mark.parametrize("state", [10**20, -(2**63) - 1, _nested(300)], ids=["big", "small", "deep"])
+def test_a_state_the_server_could_not_send_back_is_refused(iw, state):
+    """What a page's JSON.stringify can send but the API's own JSON writer cannot answer with:
+    refused on the way in, so the student's load never breaks."""
+    r = iw.client.post(SAVE_STATE, json={"step_id": iw.iid, "state": state})
+    assert r.status_code == 422
+    r = iw.client.post(LOAD_STATE, json={"step_id": iw.iid})
+    assert (r.status_code, r.json()) == (200, {"state": None})
+
+
+def test_event_data_the_server_could_not_send_back_is_dropped(iw):
+    events = [{"name": "big", "data": {"n": 10**20}}, {"name": "deep", "data": _nested(300)},
+              {"name": "ok", "data": {"n": 2**63 - 1}}]
+    assert iw.client.post(REPORT, json={"step_id": iw.iid, "events": events}).status_code == 204
+    assert (_state_row(iw)["events"], _state_row(iw)["dropped_events"]) == (1, 2)
+
+
+def test_the_largest_state_that_fits_comes_back(iw):
+    state = {"n": 2**63 - 1, "m": -(2**63), "deep": _nested(200)}
+    assert iw.client.post(SAVE_STATE, json={"step_id": iw.iid, "state": state}).status_code == 204
+    assert iw.client.post(LOAD_STATE, json={"step_id": iw.iid}).json() == {"state": state}
+
+
 def test_interactive_writes_take_the_run_from_the_students_class(iw):
     cid = classes.create(iw.tid, "3B")
     rid = runs.start(iw.tid, iw.lid, cid)

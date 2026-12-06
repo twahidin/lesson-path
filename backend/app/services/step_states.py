@@ -17,6 +17,8 @@ import time
 from collections import deque
 from typing import Any
 
+import orjson
+
 from app import db
 from app.core.errors import Blocked
 from app.services import members, runs
@@ -61,12 +63,15 @@ def _admit(key: tuple[int, int], wanted: int) -> int:
 
 def _json(value: Any) -> str:
     """`value` as compact JSON, as the browser's `JSON.stringify` writes it. ValueError when it
-    is not JSON or cannot be stored as UTF-8 (a lone surrogate)."""
+    is not JSON, cannot be stored as UTF-8 (a lone surrogate), or could not be sent back: the
+    API answers through orjson (`main.ORJSONResponse`), which refuses an integer outside 64 bits
+    and nesting deeper than 255, so a state it cannot write would break every later `load`."""
     try:
         text = json.dumps(value, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
         text.encode("utf-8")
-    except (TypeError, ValueError, RecursionError):
-        raise ValueError("That isn't JSON") from None
+        orjson.dumps(value)
+    except (TypeError, ValueError, RecursionError):  # orjson.JSONEncodeError is a TypeError
+        raise ValueError("That isn't JSON the lesson can keep") from None
     return text
 
 
