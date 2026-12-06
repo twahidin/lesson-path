@@ -206,6 +206,31 @@ def test_handout_after_release_carries_results(hw):
     }
 
 
+def test_fixing_the_key_after_release_reaches_the_student(hw):
+    """The teacher fixes a blank's answers after release: the student's next poll carries a new
+    handout version, and the handout fetched again marks the same value with the new key."""
+    c = hw.client
+    _save(c, (hw.b1, "while", 1))
+    answers.release(hw.rid)
+    first = _state(c).json()["run"]
+    assert c.get(HANDOUT).json()["results"][str(hw.b1)]["correct"] is False
+    handouts.edit_blank(hw.tid, hw.lid, hw.b1, answers=["for", "while"], match_case=None)
+    run = _state(c, run_rev=first["rev"]).json()["run"]
+    assert run["rev"] == first["rev"] + 1
+    assert run["handout"] == {"version": first["handout"]["version"] + 1}
+    body = c.get(HANDOUT).json()
+    assert body["version"] == run["handout"]["version"]
+    assert body["results"][str(hw.b1)] == {"correct": True, "accepted": ["for", "while"]}
+
+
+def test_fixing_the_key_before_release_moves_nothing(hw):
+    c = hw.client
+    first = _state(c).json()["run"]
+    handouts.edit_blank(hw.tid, hw.lid, hw.b1, answers=["for", "while"], match_case=None)
+    assert "run" not in _state(c, run_rev=first["rev"]).json()
+    assert c.get(HANDOUT).json()["version"] == first["handout"]["version"]
+
+
 def test_handout_without_a_live_run_is_409(hw):
     runs.end(hw.rid)
     r = hw.client.get(HANDOUT)

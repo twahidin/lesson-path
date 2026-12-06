@@ -8,8 +8,9 @@ on a write.
 The dict returned is shared between callers: read it, never mutate it. It holds no speaker
 notes: those are teacher-only (`GET /api/teacher/runs/{id}/notes`). It never holds a blank's
 answers either, released or not: only the handout's version, and whether the answers are out.
-A handout cannot change while a run of its lesson is live, so its version is safe to cache by
-the run's revision.
+While a run of its lesson is live, a handout changes only when the teacher fixes a blank's key
+after a release (`handouts.edit_blank`), and that bumps every live run's revision with the
+version, so the version is safe to cache by the run's revision.
 """
 
 import sqlite3

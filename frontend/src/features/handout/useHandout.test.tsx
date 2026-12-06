@@ -204,6 +204,24 @@ describe('useHandout: the release', () => {
     results: { 30: { correct: false, accepted: ['for'] }, 31: { correct: false, accepted: ['def'] } },
   })
 
+  it('a key fixed after the release (a new version) fetches the results again, and sends nothing', async () => {
+    const world = serve({ handout: releasedView({ 30: 'while' }) })
+    const { result, rerender } = await mount(runOf({ answers_released: true }))
+    expect(result.current.data?.results?.['30']).toEqual({ correct: false, accepted: ['for'] })
+    world.handout = {
+      ...releasedView({ 30: 'while' }), version: 2,
+      results: { 30: { correct: true, accepted: ['for', 'while'] }, 31: { correct: false, accepted: ['def'] } },
+    }
+    rerender({ r: runOf({ rev: 1, handout: { version: 2 }, answers_released: true }) })
+    await waitFor(() => expect(result.current.data?.version).toBe(2))
+    expect(result.current.data?.results?.['30']).toEqual({ correct: true, accepted: ['for', 'while'] })
+    expect(result.current.values[30]).toBe('while')
+    expect(result.current.locked).toBe(true)
+    await tick(3000)
+    expect(world.gets).toBe(2)
+    expect(world.posts).toHaveLength(0)
+  })
+
   it('from the moment the poll sees it, typing is refused and the handout is locked', async () => {
     let releaseGet = () => {}
     const world = serve()

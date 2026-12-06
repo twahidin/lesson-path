@@ -6,7 +6,8 @@ it, the new file replaces the old sections and blanks, carrying over the slide t
 wherever a section's heading and a blank's surrounding text still match (`_replace`); a first
 upload is the same work against an empty handout. Nothing that holds students' work is ever
 deleted: a re-upload that would lose an answered blank, or removing an answered handout, is
-refused with its reason. While a run of the lesson is live, the handout cannot change.
+refused with its reason. While a run of the lesson is live, the handout cannot change, except
+a blank's answers and match case (`edit_blank`, which moves the version only after a release).
 
 A student's answer is work when its value is not empty. An emptied answer is no one's work, and
 it goes with its blank: the key from `blank_answers` to `blanks` has no ON DELETE action, so the
@@ -21,7 +22,7 @@ from typing import Any
 
 from app import db
 from app.core.errors import Blocked
-from app.services import answers, files, lessons
+from app.services import answers, files, lessons, runs
 from app.services import answers as answers_mod
 from app.services.docx_reader import ReadBlank, blank_context, read_docx
 
@@ -491,12 +492,15 @@ def edit_blank(
     match_case: bool | None,
 ) -> dict[str, Any]:
     """Set a blank's accepted answers and/or its match case (None leaves one as it is); allowed
-    during a live run, and the version stays. `ValueError` above 10 answers or for one over 200
-    characters."""
+    during a live run. The version stays, unless the key really changed while a live run of the
+    lesson has released its answers: then its students' marks change under them, so the
+    version and every live run's revision move in this transaction (each run's snapshot carries
+    the version, and the devices fetch the handout again when it moves). `ValueError` above 10
+    answers or for one over 200 characters."""
     with db.transaction() as conn:
         handout_id = _handout_id(conn, teacher_id, lesson_id)
         row = conn.execute(
-            "SELECT match_case FROM blanks WHERE id = ? AND handout_id = ?",
+            "SELECT answers_json, match_case FROM blanks WHERE id = ? AND handout_id = ?",
             (blank_id, handout_id),
         ).fetchone()
         if row is None:
@@ -524,7 +528,20 @@ def edit_blank(
             values.append(int(match_case))
         if sets:
             conn.execute(f"UPDATE blanks SET {', '.join(sets)} WHERE id = ?", (*values, blank_id))
-            _touch(conn, handout_id, lesson_id, bump=False)
+            changed = case != bool(row["match_case"]) or (
+                answers is not None and kept != json.loads(row["answers_json"])
+            )
+            marked = changed and conn.execute(
+                "SELECT 1 FROM runs WHERE lesson_id = ? AND status = 'live'"
+                " AND answers_released_at IS NOT NULL",
+                (lesson_id,),
+            ).fetchone() is not None
+            _touch(conn, handout_id, lesson_id, bump=marked)
+            if marked:
+                for run in conn.execute(
+                    "SELECT id FROM runs WHERE lesson_id = ? AND status = 'live'", (lesson_id,)
+                ).fetchall():
+                    runs.bump(conn, run["id"])
     return _view(lesson_id)
 
 

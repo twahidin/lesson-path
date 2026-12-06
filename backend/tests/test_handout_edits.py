@@ -6,7 +6,7 @@ import json
 import pytest
 
 from app.core.errors import Blocked
-from app.services import handouts, lessons, runs
+from app.services import answers, classes, handouts, lessons, runs, snapshot
 from app.services.docx_reader import blank_context
 from test_handouts import LIVE, _answer, _doc, _section, ended, lesson  # noqa: F401
 from docx_fixtures import hl, sample_handout
@@ -133,6 +133,52 @@ def test_answers_can_be_edited_during_a_live_run(made):
     blank = next(b for b in view["blanks"] if b["id"] == bid)
     assert (blank["answers"], blank["match_case"]) == (["for", "4"], True)
     assert view["version"] == made.view["version"]
+
+
+def _rev(run_id):
+    return snapshot.run(run_id)["rev"]
+
+
+def test_a_key_fixed_after_release_bumps_the_version_and_every_live_run(made):
+    """A live run has released its answers: a change to a blank's answers or match case moves
+    the handout's version, and every live run of the lesson moves its revision with it (each
+    snapshot carries the version), so the students' devices fetch the handout again."""
+    runs.reopen(made.rid)
+    answers.release(made.rid)
+    other = runs.start(made.tid, made.lid, classes.create(made.tid, "3B"))  # live, not released
+    bid = made.view["blanks"][0]["id"]
+    version, revs = made.view["version"], (_rev(made.rid), _rev(other))
+
+    view = handouts.edit_blank(made.tid, made.lid, bid, answers=["zzz"], match_case=None)
+    assert view["version"] == version + 1
+    assert (_rev(made.rid), _rev(other)) == (revs[0] + 1, revs[1] + 1)
+    for rid in (made.rid, other):
+        assert snapshot.run(rid)["handout"] == {"version": version + 1}
+
+    view = handouts.edit_blank(made.tid, made.lid, bid, answers=None, match_case=True)
+    assert view["version"] == version + 2
+    assert (_rev(made.rid), _rev(other)) == (revs[0] + 2, revs[1] + 2)
+
+    # the same answers and match case again change nothing, so nothing moves
+    view = handouts.edit_blank(made.tid, made.lid, bid, answers=["zzz", " zzz "], match_case=True)
+    assert view["version"] == version + 2
+    assert (_rev(made.rid), _rev(other)) == (revs[0] + 2, revs[1] + 2)
+
+
+def test_a_key_fixed_with_no_released_live_run_keeps_the_version(made):
+    """Released, but the run has ended (no one is looking); then live, but not released: the
+    version stays, as an edit before release always has."""
+    answers.release(made.rid)
+    bid = made.view["blanks"][0]["id"]
+    rev = _rev(made.rid)
+    view = handouts.edit_blank(made.tid, made.lid, bid, answers=["zzz"], match_case=True)
+    assert view["version"] == made.view["version"]
+    assert _rev(made.rid) == rev
+    other = runs.start(made.tid, made.lid, classes.create(made.tid, "3B"))
+    rev = _rev(other)
+    view = handouts.edit_blank(made.tid, made.lid, bid, answers=["yyy"], match_case=False)
+    assert view["version"] == made.view["version"]
+    assert _rev(other) == rev
 
 
 # ---- make_blank
