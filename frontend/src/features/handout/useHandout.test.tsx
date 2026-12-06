@@ -156,21 +156,108 @@ describe('useHandout: loading', () => {
     expect(world.posts).toHaveLength(0)
   })
 
-  it('once the answers are released, drafts neither win nor go', async () => {
+  it('a draft left at a released load is not shown, but is sent once, then the results fetched again', async () => {
+    // a reload inside the grace after the release, with a value that never saved
+    writeDraft(9, 30, 'late')
+    writeDraft(9, 31, 'def') // equals the saved answer: nothing to send
+    const world = serve({
+      handout: {
+        ...studentHandout, answers: { 30: 'for', 31: 'def' }, released: true,
+        results: { 30: { correct: true, accepted: ['for'] }, 31: { correct: true, accepted: ['def'] } },
+      },
+    })
+    const { result } = await mount(runOf({ answers_released: true }))
+    expect(result.current.values[30]).toBe('for') // the released view shows what was marked
+    expect(result.current.locked).toBe(true)
+    await waitFor(() => expect(world.posts).toHaveLength(1))
+    expect(sent(world.posts[0])).toEqual([[30, 'late']])
+    expect(readDraft(9, 31)).toBeNull()
+    await waitFor(() => expect(world.gets).toBe(2)) // what it saved is marked: fetch the results
+    expect(readDraft(9, 30)).toBeNull()
+    act(() => result.current.setValue(31, 'x'))
+    await tick(3000)
+    expect(world.posts).toHaveLength(1)
+    expect(world.gets).toBe(2)
+    expect(result.current.values[31]).toBe('def')
+  })
+
+  it('a draft left at a released load that the grace no longer takes is dropped', async () => {
     writeDraft(9, 30, 'late')
     const world = serve({
+      replies: [409],
       handout: {
         ...studentHandout, answers: { 30: 'for' }, released: true,
         results: { 30: { correct: true, accepted: ['for'] }, 31: { correct: false, accepted: ['def'] } },
       },
     })
-    const { result } = await mount(runOf({ answers_released: true }))
-    expect(result.current.values[30]).toBe('for')
+    await mount(runOf({ answers_released: true }))
+    await waitFor(() => expect(world.posts).toHaveLength(1))
+    await waitFor(() => expect(readDraft(9, 30)).toBeNull())
+    await tick(3000)
+    expect(world.posts).toHaveLength(1)
+  })
+})
+
+describe('useHandout: the release', () => {
+  const releasedView = (answers: Record<string, string> = {}): StudentHandoutData => ({
+    ...studentHandout, answers, released: true,
+    results: { 30: { correct: false, accepted: ['for'] }, 31: { correct: false, accepted: ['def'] } },
+  })
+
+  it('from the moment the poll sees it, typing is refused and the handout is locked', async () => {
+    let releaseGet = () => {}
+    const world = serve()
+    const { result, rerender } = await mount()
+    expect(result.current.locked).toBe(false)
+    world.holdGet = new Promise<void>((r) => { releaseGet = r })
+    world.handout = releasedView()
+    rerender({ r: runOf({ rev: 1, answers_released: true }) })
+    await waitFor(() => expect(world.gets).toBe(2)) // the released handout is on its way
+    expect(result.current.locked).toBe(true)
+    expect(result.current.data?.released).toBe(false) // not landed yet
+    act(() => result.current.setValue(30, 'too late'))
+    expect(result.current.values[30]).toBe('')
     expect(readDraft(9, 30)).toBeNull()
-    act(() => result.current.setValue(31, 'x'))
     await tick(2000)
     expect(world.posts).toHaveLength(0)
-    expect(result.current.values[31]).toBe('')
+    world.holdGet = null
+    releaseGet()
+    await waitFor(() => expect(result.current.data?.released).toBe(true))
+    expect(result.current.locked).toBe(true)
+  })
+
+  it('a save waiting to retry is sent at once, before the released handout is fetched', async () => {
+    const world = serve({ replies: ['error'] })
+    const { result, rerender } = await mount()
+    act(() => result.current.setValue(30, 'a'))
+    await tick(1000)
+    await waitFor(() => expect(world.posts).toHaveLength(1))
+    await waitFor(() => expect(result.current.status).toBe('offline')) // a retry is 2 s away
+    world.handout = releasedView({ 30: 'a' })
+    rerender({ r: runOf({ rev: 1, answers_released: true }) })
+    await waitFor(() => expect(world.gets).toBe(2)) // well inside the 2 s
+    expect(world.log).toEqual(['GET', 'POST', 'POST', 'GET'])
+    expect(sent(world.posts[1])).toEqual([[30, 'a']])
+    await tick(3000)
+    expect(world.posts).toHaveLength(2)
+    expect(readDraft(9, 30)).toBeNull()
+  })
+
+  it('when that send fails too, the released load sends the unsent value once more, then stops', async () => {
+    const world = serve({ replies: ['error', 'error'] })
+    const { result, rerender } = await mount()
+    act(() => result.current.setValue(30, 'a'))
+    await tick(1000)
+    await waitFor(() => expect(world.posts).toHaveLength(1))
+    await waitFor(() => expect(result.current.status).toBe('offline'))
+    world.handout = releasedView()
+    rerender({ r: runOf({ rev: 1, answers_released: true }) })
+    await waitFor(() => expect(world.posts).toHaveLength(3))
+    expect(sent(world.posts[2])).toEqual([[30, 'a']])
+    await waitFor(() => expect(world.gets).toBe(3)) // it saved: fetch the results again
+    expect(world.log).toEqual(['GET', 'POST', 'POST', 'GET', 'POST', 'GET'])
+    await tick(20000)
+    expect(world.posts).toHaveLength(3)
   })
 })
 
@@ -334,9 +421,25 @@ describe('useHandout: failures', () => {
     expect(readDraft(9, 30)).toBeNull()
     expect(readDraft(9, 31)).toBeNull()
     await waitFor(() => expect(result.current.data?.released).toBe(true))
+    expect(result.current.locked).toBe(true)
     act(() => result.current.setValue(30, 'again'))
     await tick(3000)
     expect(world.posts).toHaveLength(1)
+  })
+
+  it('a 409 while the lesson is still shown locks the handout', async () => {
+    const world = serve({ replies: [409] })
+    const { result } = await mount()
+    act(() => result.current.setValue(30, 'a'))
+    // the lesson ended more than 10 s ago: the handout can no longer be fetched either
+    server.use(http.get(`${ORIGIN}/api/student/handout`, () => {
+      world.gets += 1
+      return HttpResponse.json({ detail: "There's no live lesson right now" }, { status: 409 })
+    }))
+    await tick(1000)
+    await waitFor(() => expect(world.gets).toBe(2))
+    expect(result.current.locked).toBe(true)
+    expect(result.current.data?.released).toBe(false)
   })
 
   it('a 422 drops the blank the handout no longer has and sends the rest again', async () => {

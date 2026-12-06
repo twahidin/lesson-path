@@ -67,7 +67,7 @@ it('a new step resets the page without a remount: the parent keeps one slides vi
 
 describe('slides StudentView with a handout', () => {
   const handoutState = (over: Partial<HandoutState> = {}): HandoutState => ({
-    data: studentHandout, values: { 30: 'for' }, setValue: vi.fn(), status: 'saved', ...over,
+    data: studentHandout, values: { 30: 'for' }, setValue: vi.fn(), status: 'saved', locked: false, ...over,
   })
   const withNotes = (ui: ReactNode, state: HandoutState | null = handoutState()) =>
     render(<HandoutContext.Provider value={state}>{ui}</HandoutContext.Provider>)
@@ -119,6 +119,11 @@ describe('slides StudentView with a handout', () => {
     withNotes(<StudentView step={step} run={withHandout()} following access="open" />, handoutState({ data: null }))
     expect(screen.getByText('Loading your notes')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Show slide' })).toBeInTheDocument()
+  })
+
+  it('locked, the blanks are read-only', () => {
+    withNotes(<StudentView step={step} run={withHandout()} following access="open" />, handoutState({ locked: true }))
+    expect(screen.getByRole('textbox', { name: 'Blank 1' })).toHaveAttribute('readonly')
   })
 
   it('shows how the saving is going', () => {

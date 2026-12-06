@@ -13,6 +13,10 @@ export interface HandoutState {
   values: Record<number, string>
   setValue(blankId: number, value: string): void
   status: SaveStatus
+  /** No more typing: from the moment the poll sees the release (before the released handout has
+   *  landed), or once a save is refused because the grace is over. The views make the blanks
+   *  read-only. */
+  locked: boolean
 }
 
 /** Changes are gathered this long before a save, and no two saves start closer than this. */
@@ -65,6 +69,8 @@ class SaveQueue {
   private refused: Map<number, string> | null = null
   /** The batch in flight is a refused one sent again: refused twice, it is dropped. */
   private retrying = false
+  /** `finish` has run: what never saved has had its one last try. */
+  private finished = false
   private waiters: (() => void)[] = []
 
   constructor(private readonly runId: number, private readonly on: QueueEvents) {}
@@ -101,18 +107,44 @@ class SaveQueue {
   }
 
   /** Sends what waits now and resolves once it is answered (or failed), so a fetch that follows
-   *  sees it saved. Used before fetching the handout again, as when the answers are released. */
+   *  sees it saved. Used before fetching the handout again, as when the answers are released. It
+   *  goes past the throttle and past a retry that is waiting (the network may be back, and the
+   *  grace after a release is short), but makes one attempt: if that fails, the fetch goes ahead. */
   async drain(): Promise<void> {
     for (let round = 0; round < 3; round += 1) {
-      if (this.ended || this.paused || this.retry || (!this.inFlight && !this.pending.size)) return
+      if (this.ended || this.paused || (!this.inFlight && !this.pending.size)) return
       if (!this.inFlight) {
-        clearTimeout(this.timer)
-        this.timer = undefined
-        clearTimeout(this.window)
-        this.window = undefined
+        for (const t of [this.timer, this.window, this.retry]) clearTimeout(t)
+        this.timer = this.window = this.retry = undefined
         void this.sendNext()
       }
       await new Promise<void>((resolve) => this.waiters.push(resolve))
+      if (this.retry) return // that attempt failed
+    }
+  }
+
+  /** The answers are released: the queue stops, and what never saved (`unsent`: queued values and
+   *  drafts that differ from the saved answers) is sent once, since the server still takes it for
+   *  10 s. Resolves true when the server took any of it, so the results are fetched again to mark
+   *  it. A 409 (the grace is over) drops the drafts; any other failure keeps them, so a reload
+   *  inside the grace tries once more. Only the first call sends. */
+  async finish(unsent: Map<number, string>): Promise<boolean> {
+    const first = !this.finished
+    this.finished = true
+    this.stop()
+    if (!first || !unsent.size) return false
+    const batch = take(unsent, MAX_ITEMS)
+    const items = [...batch].map(([blank_id, value]) => ({ blank_id, value, seq: nextSeq() }))
+    try {
+      const res = await api.student.saveAnswers(items)
+      for (const id of res.saved) {
+        const value = batch.get(id)
+        if (value !== undefined) clearDraft(this.runId, id, value)
+      }
+      return res.saved.length > 0
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409) dropDrafts(this.runId)
+      return false
     }
   }
 
@@ -245,7 +277,9 @@ export function useHandout(run: RunSnapshot | null): HandoutState {
   const [data, setData] = useState<StudentHandoutData | null>(null)
   const [values, setValues] = useState<Record<number, string>>({})
   const [status, setStatus] = useState<SaveStatus>('saved')
-  // Bumped to fetch the handout again after a 409 or a 422.
+  // A save was refused with a 409: the grace after the end or the release is over.
+  const [closed, setClosed] = useState(false)
+  // Bumped to fetch the handout again after a 409, a 422, or a last save after the release.
   const [reload, setReload] = useState(0)
   const queueRef = useRef<SaveQueue | null>(null)
   const dataRef = useRef<StudentHandoutData | null>(null)
@@ -257,7 +291,10 @@ export function useHandout(run: RunSnapshot | null): HandoutState {
     if (runId === null) return
     const queue = new SaveQueue(runId, {
       status: setStatus,
-      closed: () => setReload((n) => n + 1),
+      closed: () => {
+        setClosed(true)
+        setReload((n) => n + 1)
+      },
       refused: () => setReload((n) => n + 1),
     })
     queueRef.current = queue
@@ -282,8 +319,9 @@ export function useHandout(run: RunSnapshot | null): HandoutState {
     function apply(h: StudentHandoutData, rid: number) {
       const queue = queueRef.current
       const ids = new Set(h.blanks.map((b) => b.id))
-      dropDrafts(rid, (id) => h.released || !ids.has(id))
+      dropDrafts(rid, (id) => !ids.has(id))
       const next: Record<number, string> = {}
+      const unsent = new Map<number, string>()
       for (const b of h.blanks) {
         const saved = h.answers[String(b.id)] ?? ''
         const typed = typedSince.current.get(b.id)
@@ -291,18 +329,25 @@ export function useHandout(run: RunSnapshot | null): HandoutState {
           next[b.id] = typed // already queued, in flight or saved
           continue
         }
-        // Once released, the saved answers are what the results were marked against.
-        const mine = h.released ? null : (queue?.unsent(b.id) ?? readDraft(rid, b.id))
+        const mine = queue?.unsent(b.id) ?? readDraft(rid, b.id)
         if (mine === null || mine === saved) {
           if (mine !== null) clearDraft(rid, b.id, mine)
           next[b.id] = saved
+        } else if (h.released) {
+          // The saved answers are what the results were marked against, so they are shown; what
+          // never saved gets one last try below.
+          next[b.id] = saved
+          unsent.set(b.id, mine)
         } else {
           next[b.id] = mine
           queue?.add(b.id, mine)
         }
       }
-      if (h.released) queue?.stop()
-      else queue?.reconcile(ids)
+      if (h.released) {
+        void queue?.finish(unsent).then((took) => { if (took) setReload((n) => n + 1) })
+      } else {
+        queue?.reconcile(ids)
+      }
       dataRef.current = h
       setData(h)
       setValues(next)
@@ -333,16 +378,19 @@ export function useHandout(run: RunSnapshot | null): HandoutState {
     }
   }, [runId, version, released, reload])
 
+  // Read-only from the moment the poll sees the release, not when the released handout lands: a
+  // change typed in between could be saved after that fetch and never shown.
+  const locked = released || closed || (data?.released ?? false)
   const setValue = useCallback((blankId: number, value: string) => {
     const h = dataRef.current
     const queue = queueRef.current
-    if (runId === null || !h || h.released || !queue || queue.stopped) return
+    if (runId === null || released || !h || h.released || !queue || queue.stopped) return
     if (!h.blanks.some((b) => b.id === blankId)) return
     setValues((v) => ({ ...v, [blankId]: value }))
     typedSince.current.set(blankId, value)
     writeDraft(runId, blankId, value)
     queue.add(blankId, value)
-  }, [runId])
+  }, [runId, released])
 
   const live = runId !== null && version !== null
   return useMemo(() => ({
@@ -350,5 +398,6 @@ export function useHandout(run: RunSnapshot | null): HandoutState {
     values: live ? values : {},
     setValue,
     status,
-  }), [live, data, values, setValue, status])
+    locked,
+  }), [live, data, values, setValue, status, locked])
 }

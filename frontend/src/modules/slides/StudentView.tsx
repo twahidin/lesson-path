@@ -61,7 +61,7 @@ export default function StudentView({ step, run, following }: StudentViewProps) 
           </div>
           {data
             ? <StudentHandout data={data} values={handout.values} onChange={handout.setValue}
-                currentSlide={slide ? index + 1 : null} />
+                currentSlide={slide ? index + 1 : null} locked={handout.locked} />
             : <p className="muted">Loading your notes</p>}
         </div>
       </div>

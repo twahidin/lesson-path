@@ -27,7 +27,8 @@ export default function NotesPanel({ id, onClose }: Props) {
         </button>
       </div>
       {handout && data
-        ? <StudentHandout data={data} values={handout.values} onChange={handout.setValue} currentSlide={null} />
+        ? <StudentHandout data={data} values={handout.values} onChange={handout.setValue}
+            currentSlide={null} locked={handout.locked} />
         : <p className="muted">Loading your notes</p>}
     </aside>
   )

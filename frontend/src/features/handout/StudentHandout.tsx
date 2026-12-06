@@ -15,6 +15,9 @@ interface Props {
   /** The 1-based deck slide the student's slides view shows (the teacher's while following, their
    *  own while paging), or null on other steps. */
   currentSlide: number | null
+  /** The release is seen but its handout has not landed yet (or the grace is over): the blanks
+   *  show what was typed, read-only. */
+  locked?: boolean
 }
 
 type Result = NonNullable<StudentHandoutData['results']>[string]
@@ -56,7 +59,7 @@ const boxSize = (value: string) => Math.min(40, Math.max(8, value.length + 2))
  *  a change of slide scrolls the first of them into view, unless the student is typing in a blank,
  *  or scrolled or touched the handout in the last 5 s (they may be fixing an earlier blank). Before
  *  release each blank is an input; after, the handout is read-only and shows the corrections. */
-export default function StudentHandout({ data, values, onChange, currentSlide }: Props) {
+export default function StudentHandout({ data, values, onChange, currentSlide, locked = false }: Props) {
   const root = useRef<HTMLDivElement>(null)
   const touchedAt = useRef(-Infinity)
   const ownScrollUntil = useRef(-Infinity)
@@ -91,7 +94,7 @@ export default function StudentHandout({ data, values, onChange, currentSlide }:
     const value = values[blankId] ?? ''
     return (
       <input type="text" className={blank.code ? 'sh-blank sh-code' : 'sh-blank'}
-        aria-label={`Blank ${blank.n}`} value={value} size={boxSize(value)}
+        aria-label={`Blank ${blank.n}`} value={value} size={boxSize(value)} readOnly={locked}
         onChange={(e) => onChange(blankId, e.target.value)}
         maxLength={200} autoCapitalize="off" autoCorrect="off" spellCheck={false} autoComplete="off" />
     )

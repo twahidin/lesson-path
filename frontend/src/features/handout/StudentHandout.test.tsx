@@ -154,6 +154,15 @@ describe('StudentHandout: blanks before release', () => {
     expect(screen.getByRole('textbox', { name: 'Blank 1' })).not.toHaveClass('sh-code')
   })
 
+  it('locked (the release is seen, its handout not yet here), every input is read-only', () => {
+    const { update } = view({ values: { 30: 'for' } })
+    for (const input of screen.getAllByRole('textbox')) expect(input).not.toHaveAttribute('readonly')
+    update({ locked: true })
+    expect(screen.getAllByRole('textbox')).toHaveLength(3)
+    for (const input of screen.getAllByRole('textbox')) expect(input).toHaveAttribute('readonly')
+    expect(screen.getByRole('textbox', { name: 'Blank 1' })).toHaveValue('for')
+  })
+
   it('typing reports the blank and its new value', () => {
     const { onChange } = view()
     fireEvent.change(screen.getByRole('textbox', { name: 'Blank 3' }), { target: { value: 'ret' } })
