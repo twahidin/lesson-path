@@ -13,6 +13,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app import db
 from app.api import cors
 from app.api import files as files_api
+from app.api import interactives as interactives_api
 from app.api.limits import BodyLimitMiddleware
 from app.api import signin
 from app.api import student as student_api
@@ -126,6 +127,7 @@ app.add_middleware(ProcessTimeMiddleware)   # added last, so outermost: it times
 
 app.include_router(signin.router)
 app.include_router(files_api.router)
+app.include_router(interactives_api.router)
 app.include_router(teacher_auth.router)
 app.include_router(teacher_accounts.router)
 app.include_router(teacher_backup.router)

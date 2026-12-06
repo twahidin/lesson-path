@@ -10,7 +10,8 @@ from pydantic import BaseModel
 
 from app import modules
 from app.api.deps import get_teacher
-from app.services import decks, handouts, lessons
+from app.core.errors import UserFacingError
+from app.services import decks, handouts, interactives, lessons
 
 router = APIRouter(prefix="/api/teacher/lessons", tags=["teacher"])
 
@@ -109,6 +110,20 @@ def upload_deck(lid: int, file: UploadFile, tid: Teacher) -> dict[str, Any]:
         tmp.flush()
         job_id = decks.begin(tid, lid, Path(tmp.name))  # Blocked answers 409 via the app handler
     return {"job_id": job_id, "deck": decks.view(lid)}
+
+
+@router.post("/{lid}/interactives")
+def upload_interactive(lid: int, file: UploadFile, tid: Teacher) -> dict[str, Any]:
+    _owned(tid, lid)
+    data = file.file.read(interactives.MAX_BYTES + 1)  # one byte over is enough to refuse it
+    try:
+        return interactives.store(tid, lid, data, file.filename or "")
+    except interactives.NotHtml:
+        raise HTTPException(status_code=415, detail="Upload an HTML file (.html).") from None
+    except interactives.TooLarge:
+        raise HTTPException(status_code=413, detail="That file is over 5 MB.") from None
+    except UserFacingError as e:
+        raise HTTPException(status_code=422, detail=e.message) from None
 
 
 @router.put("/{lid}/steps")

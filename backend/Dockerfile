@@ -37,6 +37,10 @@ RUN mkdir -p /data
 CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port \"${PORT:-8000}\""]
 
 FROM runtime AS test
+# Node runs tests/test_lesson_runtime_js.py (the interactive pages' `window.lesson` script); only this
+# stage has it, so the runtime image stays as small as it was.
+RUN apt-get update && apt-get install -y --no-install-recommends nodejs \
+    && rm -rf /var/lib/apt/lists/*
 RUN python -c "import tomllib; p = tomllib.load(open('pyproject.toml', 'rb'))['project']; print('\\n'.join(p['optional-dependencies']['dev']))" > requirements-dev.txt \
     && pip install --no-cache-dir -c constraints.txt -r requirements-dev.txt
 COPY backend/tests ./tests
