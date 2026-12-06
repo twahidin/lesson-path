@@ -31,18 +31,22 @@ interface World {
   replies: Reply[]
   /** While set, a POST waits for it before answering. */
   hold: Promise<void> | null
+  /** While set, a GET waits for it, then answers what `handout` holds by then. */
+  holdGet: Promise<void> | null
   /** GETs and POSTs, in the order they arrived. */
   log: string[]
 }
 
 function serve(over: Partial<World> = {}): World {
   const world: World = {
-    handout: studentHandout, gets: 0, posts: [], replies: [], hold: null, log: [], ...over,
+    handout: studentHandout, gets: 0, posts: [], replies: [], hold: null, holdGet: null, log: [], ...over,
   }
   server.use(
-    http.get(`${ORIGIN}/api/student/handout`, () => {
+    http.get(`${ORIGIN}/api/student/handout`, async () => {
       world.gets += 1
       world.log.push('GET')
+      const hold = world.holdGet
+      if (hold) await hold
       return HttpResponse.json(world.handout)
     }),
     http.post(`${ORIGIN}/api/student/handout/answers`, async ({ request }) => {
@@ -108,6 +112,27 @@ describe('useHandout: loading', () => {
     await waitFor(() => expect(world.gets).toBe(2))
     rerender({ r: runOf({ rev: 7, handout: { version: 2 }, answers_released: true }) })
     await waitFor(() => expect(world.gets).toBe(3))
+  })
+
+  it('a blank typed in while the handout is fetched again keeps what was typed', async () => {
+    let releaseGet = () => {}
+    const world = serve()
+    const { result, rerender } = await mount()
+    world.holdGet = new Promise<void>((r) => { releaseGet = r })
+    rerender({ r: runOf({ rev: 1, handout: { version: 2 } }) })
+    await waitFor(() => expect(world.gets).toBe(2)) // on its way, slowly
+    act(() => result.current.setValue(30, 'typed'))
+    await tick(1000)
+    await waitFor(() => expect(world.posts).toHaveLength(1))
+    await waitFor(() => expect(readDraft(9, 30)).toBeNull()) // saved, so the draft is gone
+    // the GET answers what the server held before the save
+    world.handout = { ...studentHandout, version: 2 }
+    world.holdGet = null
+    releaseGet()
+    await waitFor(() => expect(result.current.data?.version).toBe(2))
+    expect(result.current.values[30]).toBe('typed')
+    await tick(3000)
+    expect(world.posts).toHaveLength(1)
   })
 
   it('a draft present at mount is shown and sent', async () => {

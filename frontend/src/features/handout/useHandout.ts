@@ -249,6 +249,9 @@ export function useHandout(run: RunSnapshot | null): HandoutState {
   const [reload, setReload] = useState(0)
   const queueRef = useRef<SaveQueue | null>(null)
   const dataRef = useRef<StudentHandoutData | null>(null)
+  // What the student typed after the handout fetch in progress went out. Its answer can be older
+  // than a save that has landed (and cleared its draft) since, so these blanks keep what was typed.
+  const typedSince = useRef(new Map<number, string>())
 
   useEffect(() => {
     if (runId === null) return
@@ -283,6 +286,11 @@ export function useHandout(run: RunSnapshot | null): HandoutState {
       const next: Record<number, string> = {}
       for (const b of h.blanks) {
         const saved = h.answers[String(b.id)] ?? ''
+        const typed = typedSince.current.get(b.id)
+        if (!h.released && typed !== undefined) {
+          next[b.id] = typed // already queued, in flight or saved
+          continue
+        }
         // Once released, the saved answers are what the results were marked against.
         const mine = h.released ? null : (queue?.unsent(b.id) ?? readDraft(rid, b.id))
         if (mine === null || mine === saved) {
@@ -304,6 +312,7 @@ export function useHandout(run: RunSnapshot | null): HandoutState {
       // Send what waits first: after a release, the results must be marked against it.
       await queueRef.current?.drain()
       if (cancelled) return
+      typedSince.current = new Map()
       try {
         const h = await api.student.handout()
         if (!cancelled) apply(h, rid)
@@ -330,6 +339,7 @@ export function useHandout(run: RunSnapshot | null): HandoutState {
     if (runId === null || !h || h.released || !queue || queue.stopped) return
     if (!h.blanks.some((b) => b.id === blankId)) return
     setValues((v) => ({ ...v, [blankId]: value }))
+    typedSince.current.set(blankId, value)
     writeDraft(runId, blankId, value)
     queue.add(blankId, value)
   }, [runId])
