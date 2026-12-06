@@ -75,6 +75,25 @@ plan 2's own are added.
 - **Answer secrecy:** before the teacher releases a run's answers, no student response carries
   an accepted answer or a right/wrong. The run snapshot **never** carries one: it is shared,
   cached and sent to every device.
+- **Late writes** (my call; Review Focus 3). A student's last save can land just after the gate
+  it was typed under has closed. One rule covers all four gates:
+  - **The class moved on, or was brought back:** an interactive's report, save and load are
+    accepted for a step that is `open` **or `review`**, and refused (409) only for `locked`.
+  - **The answers were released:** a handout save is accepted until **10 s** after
+    `answers_released_at`.
+  - **The run ended:** handout saves and interactive writes are accepted until **10 s** after
+    `ended_at`. `runs.writable_for_class(class_id)` finds the live run, else the class's run that
+    ended within those 10 s.
+  - After that, the write answers 409. `lesson.save` rejects with `Error("Not saved: this step
+    is closed")`, and the handout shows the server's copy. The student's own screen turns
+    read-only the moment its poll sees the change, so the grace only lets through what was
+    already typed.
+- **An ignored save is never reported as saved.** Every save names its tab (`client`, a random
+  id kept in `sessionStorage`) and a `seq` that rises within that tab.
+  - **Same tab:** a save is kept only if its `seq` is higher than the stored one.
+  - **Another tab or device:** the save that arrives last wins.
+  - The response lists `saved` and `ignored` blank ids. A draft clears only for a `saved` blank
+    whose draft still holds the value that was sent.
 - **The handout:**
   - at most one per lesson, from a **`.docx` of at most 20 MB**, and at most **200 MB once
     unzipped** (both my calls);
@@ -143,10 +162,10 @@ plan 2's own are added.
    auto-correct and spell-check. Tests in Tasks 9 and 10.
 3. **A student is typing when something happens:** the teacher releases the answers, brings the
    class back, or moves the slide, or the network drops for twenty seconds.
-   - Nothing typed before the release is lost.
-   - A save that lands after the release is refused cleanly, and the screen shows the released
-     handout.
+   - Nothing typed before the release is lost: the last save is accepted inside the 10 s grace.
+   - A save that lands later is refused cleanly, and the screen shows the released handout.
    - A save delayed by a reload never overwrites a newer one.
+   - A save from a second device is never dropped silently.
 
    Tests in Tasks 9 and 10.
 4. **An interactive misbehaves:** it floods calls, sends oversized or non-JSON data, posts
@@ -322,10 +341,13 @@ type HBlock =
   - the GitHub owner and repository name (the spec suggests a private repository under
     `ctss-joetay`);
   - the Railway workspace and project name;
-  - whether to fast-forward `main` to this branch's two reviewed tasks and push it.
+  - whether to fast-forward `main` to this branch's two reviewed tasks and push it. Tag Task 2's
+    commit `deploy-1` when it lands. The deploy is of that tag, even if it happens after later
+    tasks.
 
   On his word:
-  - create the repository, push `main`, and create the project in Singapore;
+  - fast-forward `main` to `deploy-1`, create the repository, push `main`, and create the project
+    in Singapore;
   - create both services, the volume and the variables, all except the password;
   - he sets `TLP_ADMIN_PASSWORD`;
   - connect both services to `main`.
@@ -631,6 +653,7 @@ CREATE TABLE blank_answers (   -- no ON DELETE on blank_id: an answered blank is
     student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
     blank_id   INTEGER NOT NULL REFERENCES blanks(id),
     value      TEXT NOT NULL,
+    client     TEXT NOT NULL,       -- the tab that wrote it; `seq` is compared only within one tab
     seq        INTEGER NOT NULL,
     updated_at TEXT NOT NULL,
     PRIMARY KEY (run_id, student_id, blank_id)
@@ -682,7 +705,9 @@ ALTER TABLE runs ADD COLUMN answers_released_at TEXT;
    - Otherwise delete them, and add "A blank near “…” could not be carried over" to the report.
 4. **Unmatched old sections with slide ticks** add "Slide links for “<heading>” could not be
    carried over" to the report.
-5. Insert the new sections, re-point the matched blanks, then delete the old sections. Store
+5. Park the old sections on negative positions (`position = -id`, as `replace_steps` does),
+   so the inserts cannot trip `UNIQUE (handout_id, position)`. Then insert the new sections,
+   re-point the matched blanks, and delete the old sections. Store
    `report = warnings + carry-over notes` and bump `version`.
 
 - [ ] **Step 1: Write the failing tests.**
@@ -833,14 +858,19 @@ ALTER TABLE runs ADD COLUMN answers_released_at TEXT;
     - `casefold()` unless `match_case`.
   - `answers.is_correct(value: str, accepted: Sequence[str], match_case: bool) -> bool`. An empty
     value, or no accepted answers, is never correct.
-  - `answers.save(run_id, student_id, items: list[tuple[int, str, int]]) -> None`, where each item
-    is `(blank_id, value, seq)`.
-    - It raises `Blocked(runs.ENDED)` when the run is not live.
-    - It raises `Blocked(RELEASED)` once released, where `RELEASED = "Your teacher has released
-      the answers"`.
+  - `runs.writable_for_class(class_id) -> sqlite3.Row | None`, with `GRACE_S = 10`. It is also
+    used by Task 13's routes.
+  - `answers.save(run_id, student_id, client: str, items: list[tuple[int, str, int]]) ->
+    dict`, where each item is `(blank_id, value, seq)`. It returns
+    `{"saved": [blank_id], "ignored": [blank_id]}`.
+    - It raises `Blocked(runs.ENDED)` more than `GRACE_S` after the run ended.
+    - It raises `Blocked(RELEASED)` more than `GRACE_S` after release, where `RELEASED = "Your
+      teacher has released the answers"`.
     - It raises `ValueError` for a blank not in the lesson's handout, or a value over 200
       characters.
-    - It upserts only where `seq` is greater than the stored one.
+    - For a row from the same `client`, it upserts only where `seq` is higher than the stored
+      one. A row from another client is overwritten, so the last to arrive wins. Every item not
+      written is listed in `ignored`.
     - It sets `run_members.last_activity_at`, joining the student if needed.
     - It never bumps a revision.
   - `answers.student_view(run_id, student_id) -> dict`, shaped:
@@ -858,8 +888,9 @@ ALTER TABLE runs ADD COLUMN answers_released_at TEXT;
   - **Routes:**
     - `GET /api/student/handout`. It answers 409 "There's no live lesson right now", or 404 "This
       lesson has no handout".
-    - `POST /api/student/handout/answers {answers: [{blank_id, value, seq}]}`, with at most 100
-      items, answers 204.
+    - `POST /api/student/handout/answers {client, answers: [{blank_id, value, seq}]}`, with
+      `client` 8 to 64 URL-safe characters and at most 100 items, answers
+      `{saved, ignored}`.
     - `POST /api/teacher/runs/{rid}/release` answers `{run}`.
 
 - [ ] **Step 1: Write the failing tests.**
@@ -868,10 +899,14 @@ ALTER TABLE runs ADD COLUMN answers_released_at TEXT;
     - `"a   b"` gives `"a b"`;
     - match case keeps `Print`.
   - **Saving:**
-    - `test_save_keeps_the_newest_by_seq`: seq 5, then seq 3, keeps the value of 5;
+    - `test_save_keeps_the_newest_by_seq`: from one client, seq 5 then seq 3 keeps the value of
+      5, and the second response lists the blank in `ignored`, not `saved`;
+    - `test_a_second_device_with_a_lower_seq_still_saves`: client B's seq 1 after client A's
+      seq 9 is saved, and listed in `saved`;
     - `test_save_does_not_bump_revisions`: neither `runs.rev` nor the member's rev moves;
-    - `test_save_after_release_is_refused`: 409 with `RELEASED`;
-    - `test_save_on_an_ended_run_is_refused`;
+    - `test_save_just_after_release_is_kept`: at +9 s it is saved, and at +11 s it is 409 with
+      `RELEASED` (fake clock);
+    - `test_save_just_after_the_run_ends_is_kept`: the same at +9 s and +11 s after `end`;
     - `test_blank_of_another_lesson_is_422`.
   - **Release:**
     - `test_release_bumps_the_rev_once`: a second release is a no-op, with no bump;
@@ -914,6 +949,7 @@ ALTER TABLE runs ADD COLUMN answers_released_at TEXT;
     - `writeDraft(runId, blankId, value)`;
     - `clearDraft(runId, blankId, value)`, which clears only if the draft still equals `value`;
     - keys `tlp.draft.<runId>.<blankId>`;
+    - `clientId(): string` is a random id made once per tab and kept as `tlp.client`;
     - `nextSeq(): number` is `max(Date.now(), last + 1)`, persisted as `tlp.seq`.
   - `useHandout(run: RunSnapshot | null)` returns:
 
@@ -927,9 +963,10 @@ ALTER TABLE runs ADD COLUMN answers_released_at TEXT;
     - The queue is single-flight. It sends at most once per 1000 ms, carrying every changed blank
       with its latest value and `nextSeq()`.
     - A network failure retries after 2, 4, 8, then every 15 s.
-    - A 409 stops the queue, clears the drafts, and fetches again.
+    - A 409 (the grace is over) stops the queue, clears the drafts, and fetches again.
     - It flushes with `fetch(..., { keepalive: true })` on `pagehide` and when the page is hidden.
-    - A blank's draft clears once its value is acknowledged.
+    - A blank's draft clears only when the response lists it in `saved` and the draft still holds
+      the value that was sent.
   - `StudentHandout({ data, values, onChange, currentSlide: number | null })`. `currentSlide` is
     1-based: it is the slide the student's slides view shows (the teacher's while following,
     their own while paging a stretch), and `null` on other steps.
@@ -959,8 +996,8 @@ ALTER TABLE runs ADD COLUMN answers_released_at TEXT;
     - a 409 stops sending and fetches the handout again;
     - `pagehide` sends with `keepalive: true`;
     - a draft present at mount is shown and sent;
-    - a reload's late flush is harmless (the server keeps the higher seq; covered in Task 9, here
-      only that `seq` rises).
+    - a blank listed in `ignored` keeps its draft;
+    - every request carries the same `client`, and a rising `seq`.
   - **`StudentHandout`:**
     - the section for slide 3 has `aria-current`, and `scrollIntoView` is called on a slide
       change;
@@ -1118,8 +1155,11 @@ POLICY = (
     - with no parent, `load()` resolves `null`.
 - [ ] **Step 2: Run.** Expected: FAIL.
 - [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** the backend suite (PASS; the Node test runs on the Mac). Commit
-  `feat: upload and serve interactives, sandboxed and offline, with the lesson runtime`.
+- [ ] **Step 4: Run** the backend suite (PASS; the Node test runs on the Mac).
+  - The `Dockerfile`'s **test stage** (only that stage) installs Debian's `nodejs`, so the Node
+    test runs in the container too, and the container's "0 skipped" holds.
+  - Rebuild and run the test stage.
+  - Commit `feat: upload and serve interactives, sandboxed and offline, with the lesson runtime`.
 
 ### Task 13: The interactive step on the server
 
@@ -1180,12 +1220,14 @@ CREATE INDEX interactive_events_step ON interactive_events(run_id, step_id, stud
     - `validate` raises "Upload the interactive's HTML file" unless `ctx.file_mime(file) ==
       "text/html"`;
     - `problem` reports "Step n's interactive file is missing" when its row is gone.
+  - **Late writes:** every write below accepts a step that is `open` or `review`, refuses
+    `locked` with `Blocked("That step isn't open right now")`, and finds its run with
+    `runs.writable_for_class` (Global Constraints, "Late writes").
   - `step_states.report(run_id, student_id, step_id, *, progress: float | None, score:
     tuple[float, float] | None, completed: bool, events: list[tuple[str, Any]], dropped: int,
     seconds: int) -> None`:
     - `seconds` (0 to 120 per report) adds to the step's time on screen. A report carrying only
       `seconds` does **not** count as activity: it never clears the stuck flag;
-    - it needs the step to be `open` (`Blocked("That step isn't open right now")`);
     - `progress` and `score` are last-wins, and `completed` sets `completed_at` once and
       `progress` to 1;
     - each event is checked again (name 1–64 characters, data JSON of at most 2048 bytes), and a
@@ -1195,9 +1237,9 @@ CREATE INDEX interactive_events_step ON interactive_events(run_id, step_id, stud
       dropped and counted, together with the client's own `dropped`;
     - it sets `last_activity_at` (except for a time-only report), and does it all in one
       transaction, with no revision bump.
-  - `step_states.save(run_id, student_id, step_id, state: Any) -> None` needs `open`. It raises
+  - `step_states.save(run_id, student_id, step_id, state: Any) -> None` raises
     `ValueError("Saved state is over 64 KB")`.
-  - `step_states.load(run_id, student_id, step_id) -> Any | None` needs `open` or `review`.
+  - `step_states.load(run_id, student_id, step_id) -> Any | None`.
   - **Routes** (the step id is in the body):
     - `POST /api/student/steps/report {step_id, progress?, score?: {points, max}, completed?,
       events?: [{name, data}] (≤ 50), dropped?: int, seconds?: int}` answers 204;
@@ -1229,7 +1271,9 @@ CREATE INDEX interactive_events_step ON interactive_events(run_id, step_id, stud
     - an 11th event inside one second is dropped and `dropped_events` is 1 (fake clock);
     - a 65-character name or 3 KB of data is dropped and counted;
     - a locked step answers 409;
-    - a review step answers 409 for a report, but `load` works;
+    - after the teacher's Next, a report and a save for the step just left (now `review`) are
+      accepted;
+    - after `end`, a save at +9 s is accepted, and at +11 s answers 409 (fake clock);
     - no rev moves, and `last_activity_at` does;
     - a report of only `seconds: 30` adds 30 and leaves `last_activity_at` alone, and 500 is
       refused with 422.
@@ -1283,8 +1327,11 @@ CREATE INDEX interactive_events_step ON interactive_events(run_id, step_id, stud
     - it flushes with `keepalive` on `pagehide` and on `dispose`;
     - a failed send keeps what it held for the next send.
   - **Modes:**
-    - `live` (step `open` and run live): everything is sent;
-    - `review`: `load` reads the server, and writes resolve unsaved;
+    - `live` (step `open` and run live): everything is sent. A 409 makes `save` reject with
+      `Error("Not saved: this step is closed")`, and the reporter drops what it held;
+    - `review`: `load` reads the server, and writes resolve unsaved. A frame that turns from
+      `live` to `review` first flushes what it held, which the server accepts (Global
+      Constraints, "Late writes");
     - `preview` (the teacher's Try it, and the projector): save and load go to memory, and the
       rest is dropped.
   - `InteractiveFrame({ file, title, mode, stepId })`:
@@ -1412,8 +1459,13 @@ CREATE INDEX interactive_events_step ON interactive_events(run_id, step_id, stud
     on any non-200, or on a server-time p95 of 20 ms or more for either poll.
   - `docs/verification/2026-12-plan-2-load.md`.
 
-- [ ] **Step 1: Run** the production image with a fresh volume and the fake converter, seed 3 ×
-  40, and run `loadtest_poll.py --seconds 120`, then the same with `--typing`.
+- [ ] **Step 1: Seed on the host, then serve from the image.** The production image holds only
+  `app/`, so the scripts run from the host's backend venv.
+  1. Seed: `TLP_DATABASE_PATH=$PWD/loadtest-data/tlp.sqlite TLP_FILES_DIR=$PWD/loadtest-data/files TLP_FAKE_CONVERTER=1 .venv/bin/python scripts/seed_demo.py --classes 3 --students 40`.
+     The directory is gitignored.
+  2. Serve that directory from the production image, with no server running while seeding:
+     `docker run --rm -p 8000:8000 -v $PWD/loadtest-data:/data tlp`.
+  3. From the host, run `loadtest_poll.py --seconds 120`, then the same with `--typing`.
 - [ ] **Step 2: Record** the numbers and the machine in the verification file.
 - [ ] **Step 3: If the budget fails**, the known cost is the 7 connections per unchanged student
   poll (follow-ups). Read the poll on one connection: pass `conn` into `runs.live_for_class`,
