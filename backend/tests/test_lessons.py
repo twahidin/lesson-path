@@ -295,6 +295,104 @@ def test_a_step_with_work_may_move_be_renamed_and_take_a_new_file(worked):
     assert _count("step_states") == 1 and _count("interactive_events") == 1
 
 
+def _on_screen(w, **report):
+    """Aisha has the interactive on screen and her page reports `report` (time alone by
+    default), then the run ends so the lesson can be edited. Returns her id."""
+    from app.services import runs, step_states, students
+
+    sid = students.add(w.cid, "Aisha")
+    runs.go_to(w.rid, 1)
+    args = {"progress": None, "score": None, "completed": False, "events": [], "dropped": 0,
+            "seconds": 1}
+    args.update(report)
+    step_states.report(w.rid, sid, w.iid, **args)
+    runs.end(w.rid)
+    return sid
+
+
+@pytest.mark.parametrize("report", [{"seconds": 1}, {"seconds": 30, "dropped": 2}])
+def test_a_step_only_viewed_can_be_removed(interactive, report):
+    """Time on screen (and events the page sent that were dropped) is no one's work: the
+    reporter sends seconds on its own, so one second on screen must not pin the step."""
+    w = interactive
+    _on_screen(w, **report)
+    assert _count("step_states") == 1
+    a, _, b = _keep(w)
+    saved = lessons.replace_steps(w.tid, w.lid, [a, b])
+    assert [s["title"] for s in saved] == ["A", "B"]
+    assert _count("step_states") == 0
+
+
+def test_a_step_only_viewed_can_be_retyped(interactive):
+    w = interactive
+    _on_screen(w, seconds=45)
+    steps = _keep(w)
+    steps[1] = {"id": w.iid, "type": "slides", "title": "", "settings": {"first": 1, "last": 1}}
+    saved = lessons.replace_steps(w.tid, w.lid, steps)
+    assert (saved[1]["id"], saved[1]["type"]) == (w.iid, "slides")
+    assert _count("step_states") == 0
+
+
+def test_removing_a_viewed_step_keeps_other_steps_rows(interactive):
+    """Only the removed step's rows go: another interactive's time on screen stays."""
+    from app.services import files, runs, step_states
+
+    w = interactive
+    other = files.put(b"<p>other</p>", "text/html")
+    runs.end(w.rid)
+    a, mid, b = _keep(w)
+    saved = lessons.replace_steps(w.tid, w.lid, [a, mid, b, _interactive(other, title="Other")])
+    second = saved[3]["id"]
+    w.rid = runs.start(w.tid, w.lid, w.cid)
+    sid = _on_screen(w, seconds=5)
+    runs.reopen(w.rid)
+    runs.go_to(w.rid, 3)
+    step_states.report(w.rid, sid, second, progress=None, score=None, completed=False,
+                       events=[], dropped=0, seconds=7)
+    runs.end(w.rid)
+    lessons.replace_steps(w.tid, w.lid, [a, b, {"id": second, **_interactive(other)}])
+    conn = db.connect()
+    try:
+        rows = conn.execute("SELECT step_id, seconds FROM step_states").fetchall()
+    finally:
+        conn.close()
+    assert [(r["step_id"], r["seconds"]) for r in rows] == [(second, 7)]
+
+
+def _save(w):
+    from app.services import runs, step_states, students
+
+    sid = students.add(w.cid, "Aisha")
+    runs.go_to(w.rid, 1)
+    step_states.save(w.rid, sid, w.iid, {"answers": []})
+    runs.end(w.rid)
+
+
+WORK = {
+    "an event": lambda w: _on_screen(w, events=[("tap", {})]),
+    "saved state": _save,
+    "progress, even 0": lambda w: _on_screen(w, progress=0.0),
+    "a score": lambda w: _on_screen(w, score=(0, 10)),
+    "completion": lambda w: _on_screen(w, completed=True),
+}
+
+
+@pytest.mark.parametrize("work", WORK.values(), ids=WORK.keys())
+def test_a_step_with_any_work_is_still_refused(interactive, work):
+    w = interactive
+    work(w)
+    before = lessons.steps(w.lid)
+    a, _, b = _keep(w)
+    with pytest.raises(Blocked, match=WORK_REMOVED):
+        lessons.replace_steps(w.tid, w.lid, [a, b])
+    steps = _keep(w)
+    steps[1] = {"id": w.iid, "type": "slides", "title": "", "settings": {"first": 1, "last": 1}}
+    with pytest.raises(Blocked, match=WORK_RETYPED):
+        lessons.replace_steps(w.tid, w.lid, steps)
+    assert lessons.steps(w.lid) == before
+    assert _count("step_states") == 1
+
+
 def test_steps_without_work_can_still_be_removed(worked):
     _, mid, _ = _keep(worked)
     (only,) = lessons.replace_steps(worked.tid, worked.lid, [mid])

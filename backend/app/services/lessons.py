@@ -130,16 +130,27 @@ def _context(conn: sqlite3.Connection, lesson_id: int) -> LessonContext:
     )
 
 
+# A `step_states` row is a student's work when the page saved state or reported progress, a
+# score, completion or a kept event. Time on screen and dropped events alone are no one's work:
+# the reporter sends seconds by itself, so a step that was only looked at is not pinned by it.
+# (Unqualified columns: used only where `step_states` is the innermost table.)
+STATE_WORK = (
+    "(state_json IS NOT NULL OR progress IS NOT NULL OR score IS NOT NULL"
+    " OR completed_at IS NOT NULL OR events > 0)"
+)
+
+
 def _with_work(conn: sqlite3.Connection, lesson_id: int) -> set[int]:
-    """The lesson's steps that hold students' work: saved state, a report or an event."""
+    """The lesson's steps that hold students' work: a kept event, or a `step_states` row that is
+    work (`STATE_WORK`). One indexed look per step (`0008`), however many events there are."""
     return {
-        r["step_id"]
+        r["id"]
         for r in conn.execute(
-            "SELECT step_id FROM step_states"
-            " WHERE step_id IN (SELECT id FROM steps WHERE lesson_id = ?)"
-            " UNION SELECT step_id FROM interactive_events"
-            " WHERE step_id IN (SELECT id FROM steps WHERE lesson_id = ?)",
-            (lesson_id, lesson_id),
+            "SELECT s.id FROM steps s WHERE s.lesson_id = ? AND ("
+            " EXISTS (SELECT 1 FROM interactive_events e WHERE e.step_id = s.id)"
+            " OR EXISTS (SELECT 1 FROM step_states WHERE step_id = s.id"
+            f" AND {STATE_WORK}))",
+            (lesson_id,),
         )
     }
 
@@ -152,10 +163,10 @@ def _keep_work(
 ) -> None:
     """Blocked when the new steps would remove a step that holds students' work, or change its
     type. A removed step is named by its number in the lesson as saved; a retyped one by its
-    number in the steps being saved."""
+    number in the steps being saved. Otherwise the rows that are no one's work (time on screen)
+    of every step being removed or retyped go, so the step can: the delete names only rows that
+    are not work, so the foreign key still fails loudly if one ever slipped through."""
     worked = _with_work(conn, lesson_id)
-    if not worked:
-        return
     kept = {sid for sid, *_ in clean if sid is not None}
     removed = sorted(existing[sid]["position"] for sid in worked - kept)
     if removed:
@@ -163,12 +174,17 @@ def _keep_work(
             f"Step {removed[0] + 1} has students' work from an earlier lesson,"
             " so it can't be removed"
         )
+    retyped: set[int] = set()
     for number, (sid, typ, _, _) in enumerate(clean, start=1):
-        if sid in worked and existing[sid]["type"] != typ:
-            raise Blocked(
-                f"Step {number} has students' work from an earlier lesson,"
-                " so its type can't be changed"
-            )
+        if sid is not None and existing[sid]["type"] != typ:
+            if sid in worked:
+                raise Blocked(
+                    f"Step {number} has students' work from an earlier lesson,"
+                    " so its type can't be changed"
+                )
+            retyped.add(sid)
+    for sid in (existing.keys() - kept) | retyped:
+        conn.execute(f"DELETE FROM step_states WHERE step_id = ? AND NOT {STATE_WORK}", (sid,))
 
 
 def replace_steps(
