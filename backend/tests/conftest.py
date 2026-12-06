@@ -126,3 +126,22 @@ def world(tmp_path, fake_convert):
     cid = classes.create(tid, "3A")
     rid = runs.start(tid, lid, cid)
     return SimpleNamespace(tid=tid, lid=lid, cid=cid, rid=rid, tmp_path=tmp_path)
+
+
+@pytest.fixture
+def with_steps(world):
+    """`with_steps(n)`: end the world's run, give its lesson `n` one-slide steps, and start a
+    fresh live run; returns `world` with `rid` pointing at the new run."""
+
+    def build(n: int):
+        from app.services import lessons, runs
+
+        runs.end(world.rid)
+        lessons.replace_steps(world.tid, world.lid, [
+            {"type": "slides", "title": f"S{i}", "settings": {"first": 1, "last": 1}}
+            for i in range(n)
+        ])
+        world.rid = runs.start(world.tid, world.lid, world.cid)
+        return world
+
+    return build

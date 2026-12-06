@@ -62,7 +62,7 @@ function Lesson({ run, me, polls, apply }: {
     setLookBackRaw(null) // not `setLookBack`: a view the teacher changes never takes focus
     setError(null)
   }
-  const position = viewPosition(run, me.position)
+  const position = viewPosition(run, me)
   const looking = lookBack !== null && accessOf(run, lookBack) !== 'locked' ? lookBack : null
   const atDone = stretch !== null && position === stretch.last + 1 && looking === null
   const shown = atDone ? null : (looking ?? position)

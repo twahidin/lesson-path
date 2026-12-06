@@ -1,4 +1,4 @@
-import type { RunSnapshot } from '../../lib/types'
+import type { MemberSnapshot, RunSnapshot } from '../../lib/types'
 
 export type Access = 'open' | 'review' | 'locked'
 
@@ -15,12 +15,20 @@ export function accessOf(run: RunSnapshot, position: number): Access {
 }
 
 /** The step a student sees. Mirrors `runs.view_position`: the teacher's step when following;
- *  in a stretch their own (`last + 1` is done) when it lies in `first..last + 1`, else `first`. */
-export function viewPosition(run: RunSnapshot, memberPosition: number | null): number {
+ *  in a stretch their own saved position (`last + 1` is done), but only when it was saved under
+ *  this same stretch (`bounds` equal to `[first, last]`) and lies in `first..last + 1`, else `first`. */
+export function viewPosition(
+  run: RunSnapshot,
+  me: Pick<MemberSnapshot, 'position' | 'bounds'>,
+): number {
   if (!run.stretch) return run.current_step
   const { first, last } = run.stretch
-  if (memberPosition !== null && memberPosition >= first && memberPosition <= last + 1) {
-    return memberPosition
+  const { position, bounds } = me
+  if (
+    position !== null && bounds !== null && bounds[0] === first && bounds[1] === last &&
+    position >= first && position <= last + 1
+  ) {
+    return position
   }
   return first
 }

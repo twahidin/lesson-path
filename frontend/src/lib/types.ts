@@ -116,10 +116,12 @@ export interface RunSnapshot {
 
 /** What the student's own row in the run holds (`GET /api/student/state`, `POST /move`).
  *  `position` is a 0-based step position, or null before the student has moved in a stretch;
- *  `last + 1` of the open stretch means done. */
+ *  `last + 1` of the open stretch means done. `bounds` is the `[first, last]` of the stretch the
+ *  position was saved under: a position counts only for a stretch with the same bounds. */
 export interface MemberSnapshot {
   rev: number
   position: number | null
+  bounds: [number, number] | null
   opened: number[]
 }
 

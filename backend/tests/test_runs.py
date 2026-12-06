@@ -100,9 +100,17 @@ def test_access_rules():
     stretch = {**following, "stretch_first": 1, "stretch_last": 2}
     assert [runs.access(stretch, p) for p in range(4)] == ["review", "open", "open", "locked"]
     assert runs.access({**following, "status": "ended"}, 3) == "review"
-    assert runs.view_position(stretch, None) == 1 and runs.view_position(stretch, 3) == 3
-    assert runs.view_position(stretch, 0) == 1 and runs.view_position(stretch, 4) == 1
-    assert runs.view_position(following, 0) == 2
+    here = (1, 2)
+    assert runs.view_position(stretch, None, None) == 1 and runs.view_position(stretch, 3, here) == 3
+    assert runs.view_position(stretch, 0, here) == 1 and runs.view_position(stretch, 4, here) == 1
+    assert runs.view_position(following, 0, here) == 2
+
+
+def test_a_saved_place_without_bounds_is_ignored():
+    stretch = {"status": "live", "current_step": 0, "stretch_first": 1, "stretch_last": 2}
+    assert runs.view_position(stretch, 2, None) == 1
+    assert runs.view_position(stretch, 2, (1, 3)) == 1
+    assert runs.view_position(stretch, 2, (0, 2)) == 1
 
 
 def test_one_live_run_per_class(world):

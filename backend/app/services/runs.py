@@ -272,7 +272,10 @@ def close_stretch(run_id: int, to: int | None = None) -> None:
         )
 
 
-def access(run: Mapping[str, Any], position: int) -> Literal["open", "review", "locked"]:
+Access = Literal["open", "review", "locked"]
+
+
+def access(run: Mapping[str, Any], position: int) -> Access:
     """What a student may do at step `position`: `open` (work on it), `review` (look back),
     `locked` (not yet). An ended run is all review."""
     if run["status"] != "live":
@@ -288,12 +291,16 @@ def access(run: Mapping[str, Any], position: int) -> Literal["open", "review", "
     return "open" if position == cur else "locked"
 
 
-def view_position(run: Mapping[str, Any], member_position: int | None) -> int:
+def view_position(
+    run: Mapping[str, Any], position: int | None, bounds: tuple[int, int] | None
+) -> int:
     """The step a student sees: the teacher's step when following; inside a stretch their own
-    (`last + 1` means done) when it lies in `first..last + 1`, else the stretch's first."""
+    saved `position` (`last + 1` means done), but only when it was saved under this same stretch
+    (`bounds == (first, last)`) and lies in `first..last + 1`; otherwise the stretch's first."""
     first = run["stretch_first"]
     if first is None:
         return int(run["current_step"])
-    if member_position is not None and first <= member_position <= run["stretch_last"] + 1:
-        return member_position
+    last = run["stretch_last"]
+    if position is not None and bounds == (first, last) and first <= position <= last + 1:
+        return position
     return int(first)

@@ -79,7 +79,7 @@ def test_move_self_inside_stretch_bumps_member_rev_once(world, sid):
     r = _row(world.rid, sid)
     assert r["position"] == 1 and r["rev"] == 1 and r["last_activity_at"] is not None
     assert _run_rev(world.rid) == before
-    assert members.snapshot(world.rid, sid) == {"rev": 1, "position": 1, "opened": []}
+    assert members.snapshot(world.rid, sid) == {"rev": 1, "position": 1, "bounds": [0, 1], "opened": []}
 
 
 def test_move_self_to_done(world, sid):
@@ -107,11 +107,13 @@ def test_reopening_a_stretch_keeps_positions(world, sid):
     runs.open_stretch(world.rid, 0, 1)
     run = runs.live_for_class(world.cid)
     pos = members.snapshot(world.rid, sid)["position"]
-    assert pos == 1 and runs.view_position(run, pos) == 1
+    bounds = tuple(members.snapshot(world.rid, sid)["bounds"])
+    assert pos == 1 and runs.view_position(run, pos, bounds) == 1
 
 
 def test_opened_is_sorted_deduplicated_and_idempotent(world, sid):
     a, b = (s["id"] for s in lessons.steps(world.lid))
+    runs.open_stretch(world.rid, 0, 1)
     members.touch(world.rid, sid)
     members.opened(world.rid, sid, b)
     members.opened(world.rid, sid, a)
@@ -128,3 +130,62 @@ def test_opened_rejects_a_step_outside_the_lesson(world, sid):
     with pytest.raises(LookupError):
         members.opened(world.rid, sid, 99999)
     assert _row(world.rid, sid)["rev"] == 0
+
+
+def _view(world, sid):
+    run = runs.live_for_class(world.cid)
+    me = members.snapshot(world.rid, sid)
+    return runs.view_position(run, me["position"], tuple(me["bounds"]) if me["bounds"] else None)
+
+
+@pytest.fixture
+def seven(with_steps):
+    """Seven one-slide steps, so stretches can overlap."""
+    return with_steps(7)
+
+
+def test_a_place_saved_under_other_bounds_is_ignored(seven):
+    sid = students.add(seven.cid, "Aisha")
+    runs.open_stretch(seven.rid, 4, 6)
+    members.move_self(seven.rid, sid, 5)
+    assert members.snapshot(seven.rid, sid)["bounds"] == [4, 6]
+    runs.close_stretch(seven.rid)
+    runs.open_stretch(seven.rid, 2, 6)
+    assert _view(seven, sid) == 2
+
+
+def test_reopening_the_same_stretch_returns_the_saved_place(seven):
+    sid = students.add(seven.cid, "Aisha")
+    runs.open_stretch(seven.rid, 2, 4)
+    members.move_self(seven.rid, sid, 3)
+    runs.close_stretch(seven.rid)
+    runs.open_stretch(seven.rid, 2, 4)
+    assert _view(seven, sid) == 3
+
+
+def test_done_is_kept_for_the_same_stretch(seven):
+    sid = students.add(seven.cid, "Aisha")
+    runs.open_stretch(seven.rid, 2, 4)
+    members.move_self(seven.rid, sid, 5)  # done
+    runs.close_stretch(seven.rid, 0)
+    runs.open_stretch(seven.rid, 2, 4)
+    assert _view(seven, sid) == 5
+    runs.close_stretch(seven.rid, 0)
+    runs.open_stretch(seven.rid, 5, 6)  # step 5 is real in a later stretch: not "done" here
+    assert _view(seven, sid) == 5 and members.snapshot(seven.rid, sid)["bounds"] == [2, 4]
+    runs.close_stretch(seven.rid, 0)
+    runs.open_stretch(seven.rid, 3, 6)
+    assert _view(seven, sid) == 3
+
+
+def test_step_access_gives_position_and_access(seven):
+    ids = [s["id"] for s in lessons.steps(seven.lid)]
+    run = runs.live_for_class(seven.cid)
+    c = db.connect()
+    try:
+        assert members.step_access(c, run, ids[0]) == (0, "open")
+        assert members.step_access(c, run, ids[2]) == (2, "locked")
+        with pytest.raises(LookupError):
+            members.step_access(c, run, 99999)
+    finally:
+        c.close()

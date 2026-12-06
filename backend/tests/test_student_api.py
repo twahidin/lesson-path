@@ -35,7 +35,7 @@ def test_state_without_live_run_is_null_run_id(me, world):
 def test_state_sends_run_only_when_rev_moved(me, world):
     first = _state(me).json()
     assert first["run_id"] == world.rid and first["class_name"] == "3A"
-    assert first["run"]["rev"] == 0 and first["me"] == {"rev": 0, "position": None, "opened": []}
+    assert first["run"]["rev"] == 0 and first["me"] == {"rev": 0, "position": None, "bounds": None, "opened": []}
     again = _state(me, run_rev=0, me_rev=0)
     assert again.status_code == 200
     body = again.json()
@@ -91,7 +91,7 @@ def test_move_self_to_done(me, world):
     runs.open_stretch(world.rid, 0, 1)
     r = me.post(f"{BASE}/move", json={"position": 2})
     assert r.status_code == 200
-    assert r.json() == {"me": {"rev": 1, "position": 2, "opened": []}}
+    assert r.json() == {"me": {"rev": 1, "position": 2, "bounds": [0, 1], "opened": []}}
 
 
 def test_move_validation(me, world):
@@ -107,7 +107,19 @@ def test_opened_records_and_is_idempotent(me, world):
     sid = lessons.steps(world.lid)[0]["id"]
     assert me.post(f"{BASE}/opened", json={"step_id": sid}).status_code == 204
     assert me.post(f"{BASE}/opened", json={"step_id": sid}).status_code == 204
-    assert _state(me).json()["me"] == {"rev": 1, "position": None, "opened": [sid]}
+    assert _state(me).json()["me"] == {"rev": 1, "position": None, "bounds": None, "opened": [sid]}
+
+
+def test_opened_refuses_a_locked_step(me, with_steps):
+    world = with_steps(3)
+    ids = [s["id"] for s in lessons.steps(world.lid)]
+    r = me.post(f"{BASE}/opened", json={"step_id": ids[2]})
+    assert r.status_code == 409 and r.json()["detail"] == "That step isn't open yet"
+    assert _state(me).json()["me"]["opened"] == []
+    assert me.post(f"{BASE}/opened", json={"step_id": ids[0]}).status_code == 204
+    runs.move(world.rid, "next", expected=(0, 0))
+    assert me.post(f"{BASE}/opened", json={"step_id": ids[0]}).status_code == 204  # review
+    assert me.post(f"{BASE}/opened", json={"step_id": ids[1]}).status_code == 204  # open
 
 
 def test_opened_rejects_step_of_another_lesson(me, world):

@@ -10,7 +10,7 @@ const run = (id: number, rev = 0, title = `Run ${id}`): RunSnapshot => ({
   id, rev, status: 'live', title, current_step: 0, current_slide: 0, stretch: null,
   timer: null, steps: [], slides: [],
 })
-const me = (rev = 0, position: number | null = null): MemberSnapshot => ({ rev, position, opened: [] })
+const me = (rev = 0, position: number | null = null): MemberSnapshot => ({ rev, position, bounds: null, opened: [] })
 const state = (s: Partial<StudentState>): StudentState => ({
   server_time: new Date().toISOString(), class_name: '3A', run_id: null, ...s,
 })

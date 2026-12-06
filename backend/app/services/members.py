@@ -19,6 +19,7 @@ ONLINE_WINDOW_S = 30
 # Must stay well under ONLINE_WINDOW_S.
 HEARTBEAT_MIN_INTERVAL_S = 5
 LEADING = "Your teacher is leading right now"
+NOT_OPEN = "That step isn't open yet"
 NOT_IN_STRETCH = "That step isn't part of the open stretch"
 
 
@@ -70,21 +71,31 @@ def move_self(run_id: int, student_id: int, position: int) -> None:
         _join(conn, run_id, student_id)
         now = db.now()
         conn.execute(
-            "UPDATE run_members SET position = ?, rev = rev + 1, last_activity_at = ?,"
-            " last_seen_at = ? WHERE run_id = ? AND student_id = ?",
-            (position, now, now, run_id, student_id),
+            "UPDATE run_members SET position = ?, position_first = ?, position_last = ?,"
+            " rev = rev + 1, last_activity_at = ?, last_seen_at = ?"
+            " WHERE run_id = ? AND student_id = ?",
+            (position, run["stretch_first"], run["stretch_last"], now, now, run_id, student_id),
         )
+
+
+def step_access(conn: sqlite3.Connection, run: sqlite3.Row, step_id: int) -> tuple[int, runs.Access]:
+    """The step's position in the run's lesson and what a student may do there. LookupError
+    when the step is not in the lesson."""
+    row = conn.execute(
+        "SELECT position FROM steps WHERE id = ? AND lesson_id = ?", (step_id, run["lesson_id"])
+    ).fetchone()
+    if row is None:
+        raise LookupError(f"step {step_id} is not in this lesson")
+    return row["position"], runs.access(run, row["position"])
 
 
 def opened(run_id: int, student_id: int, step_id: int) -> None:
     """Note that the student opened a step. LookupError when the step is not in the run's
-    lesson. Opening the same step again does nothing."""
+    lesson, Blocked when it is locked for them. Opening the same step again does nothing."""
     with db.transaction() as conn:
         run = runs.live_row(conn, run_id)
-        if conn.execute(
-            "SELECT 1 FROM steps WHERE id = ? AND lesson_id = ?", (step_id, run["lesson_id"])
-        ).fetchone() is None:
-            raise LookupError(f"step {step_id} is not in this lesson")
+        if step_access(conn, run, step_id)[1] == "locked":
+            raise Blocked(NOT_OPEN)
         _join(conn, run_id, student_id)
         row = conn.execute(
             "SELECT opened_json FROM run_members WHERE run_id = ? AND student_id = ?",
@@ -103,16 +114,21 @@ def opened(run_id: int, student_id: int, step_id: int) -> None:
 
 
 def snapshot(run_id: int, student_id: int) -> dict[str, Any]:
-    """`{rev, position, opened}`; a student with no row yet is `{0, None, []}`."""
+    """`{rev, position, bounds, opened}`; `bounds` is the `[first, last]` of the stretch the
+    position was saved under. A student with no row yet is `{0, None, None, []}`."""
     conn = db.connect()
     try:
         row = conn.execute(
-            "SELECT rev, position, opened_json FROM run_members"
+            "SELECT rev, position, position_first, position_last, opened_json FROM run_members"
             " WHERE run_id = ? AND student_id = ?",
             (run_id, student_id),
         ).fetchone()
     finally:
         conn.close()
     if row is None:
-        return {"rev": 0, "position": None, "opened": []}
-    return {"rev": row["rev"], "position": row["position"], "opened": json.loads(row["opened_json"])}
+        return {"rev": 0, "position": None, "bounds": None, "opened": []}
+    bounds = None if row["position_first"] is None else [row["position_first"], row["position_last"]]
+    return {
+        "rev": row["rev"], "position": row["position"], "bounds": bounds,
+        "opened": json.loads(row["opened_json"]),
+    }

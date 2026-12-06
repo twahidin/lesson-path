@@ -85,10 +85,24 @@ def test_view_step_follows_stretch_position(world, at):
     assert _by_name(dashboard.live(world.rid))["Aisha"]["done"] is False  # done needs a stretch
 
 
+def test_dashboard_uses_the_same_rule(with_steps, at):
+    world = with_steps(7)
+    a = students.add(world.cid, "Aisha")
+    at(0)
+    runs.open_stretch(world.rid, 4, 6)
+    members.move_self(world.rid, a, 5)
+    assert _by_name(dashboard.live(world.rid))["Aisha"]["view_step"] == 5
+    runs.close_stretch(world.rid, 0)
+    runs.open_stretch(world.rid, 2, 6)
+    d = _by_name(dashboard.live(world.rid))["Aisha"]
+    assert d["view_step"] == 2 and d["done"] is False
+
+
 def test_slides_summary_counts_viewed(world, at):
     a, b, _c = (students.add(world.cid, n) for n in ("Aisha", "Bo", "Cy"))
     at(0)
     members.touch(world.rid, b)
+    runs.open_stretch(world.rid, 0, 1)  # both steps are open to open
     ids = [s["id"] for s in dashboard.live(world.rid)["steps"]]
     members.opened(world.rid, a, ids[0])
     members.opened(world.rid, b, ids[0])

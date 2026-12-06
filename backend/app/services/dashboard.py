@@ -54,7 +54,8 @@ def live(run_id: int) -> dict[str, Any]:
             })
             continue
         online = live_now and now - _parse(m["last_seen_at"]) <= timedelta(seconds=ONLINE_WINDOW_S)
-        view = runs.view_position(run, m["position"])
+        bounds = None if m["position_first"] is None else (m["position_first"], m["position_last"])
+        view = runs.view_position(run, m["position"], bounds)
         done = run["stretch_first"] is not None and view == run["stretch_last"] + 1
         module = None if done else by_position.get(view)
         idle_since = _parse(m["last_activity_at"] or m["joined_at"])

@@ -19,7 +19,7 @@ const runOf = (over: Partial<RunSnapshot> = {}): RunSnapshot => ({
   id: 1, rev: 0, status: 'live', title: 'Photosynthesis', current_step: 1,
   current_slide: 2, stretch: null, timer: null, steps, slides, ...over,
 })
-const meOf = (over: Partial<MemberSnapshot> = {}): MemberSnapshot => ({ rev: 0, position: null, opened: [], ...over })
+const meOf = (over: Partial<MemberSnapshot> = {}): MemberSnapshot => ({ rev: 0, position: null, bounds: null, opened: [], ...over })
 
 interface World {
   run: RunSnapshot | null
@@ -52,7 +52,8 @@ function serve(world: World) {
       if (world.moveStatus !== 200) {
         return HttpResponse.json({ detail: "Your teacher is leading right now" }, { status: world.moveStatus })
       }
-      world.me = { ...world.me, rev: world.me.rev + 1, position: b.position }
+      const { first, last } = world.run!.stretch!  // the server saves the stretch's bounds with it
+      world.me = { ...world.me, rev: world.me.rev + 1, position: b.position, bounds: [first, last] }
       return HttpResponse.json({ me: world.me })
     }),
     http.post(`${ORIGIN}/api/student/opened`, async ({ request }) => {
@@ -163,7 +164,7 @@ describe('StudentApp: a stretch', () => {
 
   it('Back posts the previous position', async () => {
     const user = userEvent.setup()
-    const world = mount({ run: runOf({ stretch }), me: meOf({ rev: 1, position: 2 }) })
+    const world = mount({ run: runOf({ stretch }), me: meOf({ rev: 1, position: 2, bounds: [1, 2] }) })
     await screen.findByRole('heading', { name: 'Practise' })
     await user.click(screen.getByRole('button', { name: 'Back' }))
     expect(await screen.findByRole('heading', { name: 'Explore' })).toBeInTheDocument()
@@ -172,7 +173,7 @@ describe('StudentApp: a stretch', () => {
 
   it('Next on the last step of the stretch shows Done, with links to review the stretch', async () => {
     const user = userEvent.setup()
-    const world = mount({ run: runOf({ stretch }), me: meOf({ rev: 1, position: 2 }) })
+    const world = mount({ run: runOf({ stretch }), me: meOf({ rev: 1, position: 2, bounds: [1, 2] }) })
     await screen.findByRole('heading', { name: 'Practise' })
     await user.click(screen.getByRole('button', { name: 'Next' }))
     expect(await screen.findByRole('heading', { name: 'Done. Wait for the class.' })).toBeInTheDocument()
@@ -219,7 +220,7 @@ describe('StudentApp: a stretch', () => {
   })
 
   it('the teacher ending the stretch returns the student to the teacher\'s step', async () => {
-    const world = mount({ run: runOf({ stretch }), me: meOf({ rev: 1, position: 2 }) })
+    const world = mount({ run: runOf({ stretch }), me: meOf({ rev: 1, position: 2, bounds: [1, 2] }) })
     await screen.findByRole('heading', { name: 'Practise' })
     world.run = runOf({ rev: 1, stretch: null, current_step: 3, current_slide: 5 })
     expect(await screen.findByRole('heading', { name: 'Wrap up' }, { timeout: 3000 })).toBeInTheDocument()
@@ -232,7 +233,7 @@ describe('StudentApp: the class view changes under a reviewing student', () => {
 
   it('a student reviewing a done stretch step is brought back when the stretch closes', async () => {
     const user = userEvent.setup()
-    const world = mount({ run: runOf({ stretch }), me: meOf({ rev: 1, position: 3 }) })
+    const world = mount({ run: runOf({ stretch }), me: meOf({ rev: 1, position: 3, bounds: [1, 2] }) })
     await user.click(await screen.findByRole('button', { name: 'Review Explore' }))
     expect(screen.getByRole('heading', { name: 'Explore' })).toBeInTheDocument()
     world.run = runOf({ rev: 1, stretch: null, current_step: 3, current_slide: 5 })
@@ -339,7 +340,7 @@ describe('StudentApp: focus and announcements', () => {
 
   it('after Next to Done, focus is on the Done heading', async () => {
     const user = userEvent.setup()
-    mount({ run: runOf({ stretch }), me: meOf({ rev: 1, position: 2 }) })
+    mount({ run: runOf({ stretch }), me: meOf({ rev: 1, position: 2, bounds: [1, 2] }) })
     await screen.findByRole('heading', { name: 'Practise' })
     await user.click(screen.getByRole('button', { name: 'Next' }))
     const h = await screen.findByRole('heading', { name: 'Done. Wait for the class.' })
@@ -348,7 +349,7 @@ describe('StudentApp: focus and announcements', () => {
 
   it('after Review and Back to the lesson, focus follows the view', async () => {
     const user = userEvent.setup()
-    mount({ run: runOf({ stretch }), me: meOf({ rev: 1, position: 3 }) })
+    mount({ run: runOf({ stretch }), me: meOf({ rev: 1, position: 3, bounds: [1, 2] }) })
     await user.click(await screen.findByRole('button', { name: 'Review Explore' }))
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Explore' })))
     await user.click(screen.getByRole('button', { name: 'Back to the lesson' }))
