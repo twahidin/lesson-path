@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import { getStudentMe, getStudentToken } from '../../lib/auth'
+import { readDraft, writeDraft } from '../../lib/drafts'
 import { ORIGIN, reply, server } from '../../test/msw'
 import { renderRoute } from '../../test/router'
 import SignInPage from './SignInPage'
@@ -88,6 +89,35 @@ describe('SignInPage', () => {
     expect(sessionStorage.getItem('tlp.student.token')).toBe('stu-token')
     expect(getStudentToken()).toBe('stu-token')
     expect(getStudentMe()).toEqual({ id: 11, name: 'Aisha', className: '3A' })
+  })
+
+  it('signing in clears the drafts left in the tab, so no one inherits another\'s answers', async () => {
+    reply('post', '/api/signin/class', 200, CLASS)
+    reply('post', '/api/signin', 200, { token: 'stu-token', student: { id: 11, name: 'Aisha' }, class_name: '3A' })
+    // left by whoever used this tab before, unsaved
+    writeDraft(9, 30, 'someone else')
+    sessionStorage.setItem('tlp.client', 'tab-client-1')
+    sessionStorage.setItem('tlp.seq', '500')
+    mount()
+    const user = userEvent.setup()
+    await pickAisha(user)
+    await tap(user, '1234')
+    expect(await screen.findByText('learn home')).toBeTruthy()
+    expect(readDraft(9, 30)).toBeNull()
+    expect(sessionStorage.getItem('tlp.client')).toBe('tab-client-1')
+    expect(sessionStorage.getItem('tlp.seq')).toBe('500')
+  })
+
+  it('a refused PIN leaves the drafts alone', async () => {
+    reply('post', '/api/signin/class', 200, CLASS)
+    reply('post', '/api/signin', 401, { detail: "That PIN isn't right", tries_left: 3 })
+    writeDraft(9, 30, 'kept')
+    mount()
+    const user = userEvent.setup()
+    await pickAisha(user)
+    await tap(user, '1234')
+    await screen.findByRole('alert')
+    expect(readDraft(9, 30)).toBe('kept')
   })
 
   it('a 401 shows the message and the tries left, clears the dots and stores nothing', async () => {

@@ -35,17 +35,28 @@ export function clearDraft(runId: number, blankId: number, value: string): void 
   if (readDraft(runId, blankId) === value) remove(draftKey(runId, blankId))
 }
 
-/** Clears the run's drafts outright, every one or those `which` picks. */
-export function dropDrafts(runId: number, which: (blankId: number) => boolean = () => true): void {
-  const prefix = `tlp.draft.${runId}.`
+/** Removes every key that starts with `prefix` and whose rest `which` picks. */
+function removeAll(prefix: string, which: (rest: string) => boolean = () => true): void {
   try {
     const keys: string[] = []
     for (let i = 0; i < sessionStorage.length; i += 1) {
       const key = sessionStorage.key(i)
-      if (key?.startsWith(prefix) && which(Number(key.slice(prefix.length)))) keys.push(key)
+      if (key?.startsWith(prefix) && which(key.slice(prefix.length))) keys.push(key)
     }
     keys.forEach(remove)
   } catch { /* see above */ }
+}
+
+/** Clears the run's drafts outright, every one or those `which` picks. */
+export function dropDrafts(runId: number, which: (blankId: number) => boolean = () => true): void {
+  removeAll(`tlp.draft.${runId}.`, (rest) => which(Number(rest)))
+}
+
+/** Clears every draft in the tab, whatever the run. A student signing in or out takes them away,
+ *  so the next person on a shared device never sees, or saves as theirs, what someone else typed.
+ *  The tab's client id and seq stay: they order this tab's saves, whoever is signed in. */
+export function clearDrafts(): void {
+  removeAll('tlp.draft.')
 }
 
 /** This tab's id, made once and kept as `tlp.client`: the server orders one tab's saves by `seq`,

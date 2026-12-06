@@ -1,3 +1,5 @@
+import { clearDrafts } from './drafts'
+
 const STUDENT = 'tlp.student.token'
 const TEACHER = 'tlp.teacher.token'
 // Not a credential: who this tab signed in as. The poll does not carry the caller's own
@@ -10,9 +12,11 @@ export type Scope = 'student' | 'teacher'
 // outlives the tab is a token the next person inherits.
 export const getStudentToken = () => sessionStorage.getItem(STUDENT)
 export const setStudentToken = (t: string) => sessionStorage.setItem(STUDENT, t)
+/** Signing the student out: their unsaved handout drafts go with them. */
 export const clearStudentToken = () => {
   sessionStorage.removeItem(STUDENT)
   sessionStorage.removeItem(ME)
+  clearDrafts()
 }
 
 export interface StudentMe { id: number; name: string; className: string }

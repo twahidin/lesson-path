@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { clientId, readDraft, writeDraft } from './drafts'
 import {
   clearStudentToken, clearTeacherToken, getStudentMe, getStudentToken, getTeacherToken, getToken,
   onUnauthorized, setStudentMe, setStudentToken, setTeacherToken,
@@ -41,6 +42,17 @@ describe('auth tokens', () => {
     expect(getStudentMe()).toEqual({ id: 4, name: 'Sam', className: '7A' })
     clearStudentToken()
     expect(getStudentMe()).toBeNull()
+  })
+
+  it('signing a student out clears their drafts but keeps the tab\'s client id; a teacher\'s does not', () => {
+    setStudentToken('s')
+    writeDraft(9, 30, 'unsaved')
+    const client = clientId()
+    clearTeacherToken()
+    expect(readDraft(9, 30)).toBe('unsaved')
+    clearStudentToken()
+    expect(readDraft(9, 30)).toBeNull()
+    expect(sessionStorage.getItem('tlp.client')).toBe(client)
   })
 
   it('reads a damaged tlp.student.me as null', () => {

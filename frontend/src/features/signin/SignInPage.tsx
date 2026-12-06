@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, ApiError } from '../../lib/api'
 import { setStudentMe, setStudentToken } from '../../lib/auth'
+import { clearDrafts } from '../../lib/drafts'
 import { PRODUCT_NAME } from '../../lib/product'
 
 const PIN_LENGTH = 4
@@ -58,6 +59,9 @@ export default function SignInPage() {
     setError(null)
     try {
       const res = await api.signin.signIn(code, who.id, digits)
+      // Drafts left in this tab are someone else's (or an old session's): never load or save them
+      // as this student's.
+      clearDrafts()
       setStudentToken(res.token)
       setStudentMe({ id: res.student.id, name: res.student.name, className: res.class_name })
       navigate('/learn')

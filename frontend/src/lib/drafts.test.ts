@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { clearDraft, clientId, nextSeq, readDraft, writeDraft } from './drafts'
+import { clearDraft, clearDrafts, clientId, nextSeq, readDraft, writeDraft } from './drafts'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -50,6 +50,25 @@ describe('drafts', () => {
     expect(readDraft(9, 30)).toBe('for')
     clearDraft(9, 30, 'for')
     expect(readDraft(9, 30)).toBeNull()
+  })
+})
+
+describe('clearDrafts', () => {
+  it('clears every draft of every run, and keeps the tab\'s client, seq and everything else', () => {
+    writeDraft(9, 30, 'a')
+    writeDraft(9, 31, 'b')
+    writeDraft(8, 30, 'c')
+    const client = clientId()
+    const seq = nextSeq()
+    sessionStorage.setItem('tlp.student.token', 's')
+    clearDrafts()
+    expect(readDraft(9, 30)).toBeNull()
+    expect(readDraft(9, 31)).toBeNull()
+    expect(readDraft(8, 30)).toBeNull()
+    expect(Object.keys(sessionStorage).filter((k) => k.startsWith('tlp.draft.'))).toEqual([])
+    expect(sessionStorage.getItem('tlp.client')).toBe(client)
+    expect(sessionStorage.getItem('tlp.seq')).toBe(String(seq))
+    expect(sessionStorage.getItem('tlp.student.token')).toBe('s')
   })
 })
 
