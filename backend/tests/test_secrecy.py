@@ -4,7 +4,8 @@ carries an accepted answer. The run snapshot never carries one, even after relea
 shared, cached and sent to every device. Only the student's own handout, once released, does.
 
 Every response is searched as raw text, case-folded, so an answer cannot hide in a key, a
-nested block or a differently cased copy."""
+nested block or a differently cased copy. The lesson has an interactive step too, so its routes
+(the page itself, report, save and load) are searched the same way."""
 
 from fastapi.testclient import TestClient
 
@@ -31,8 +32,26 @@ def _check(label, r, status, *present, student=True):
             assert key not in raw, (label, key)
 
 
-def test_answers_stay_secret_until_release(with_handout):
+def _interactive_routes(student, w, phase):
+    """Every route an interactive's frame reaches, as a student on the open interactive."""
+    sid = w.iid
+    r = student.post(f"{S}/steps/report", json={
+        "step_id": sid, "progress": 0.5, "score": {"points": 1, "max": 2},
+        "events": [{"name": "tap", "data": {"x": 1}}], "seconds": 3,
+    })
+    _check(f"report {phase}", r, 204)
+    r = student.post(f"{S}/steps/save", json={"step_id": sid, "state": {"angle": phase}})
+    _check(f"save {phase}", r, 204)
+    r = student.post(f"{S}/steps/load", json={"step_id": sid})
+    _check(f"load {phase}", r, 200, '"state"', f'"angle":"{phase}"')
+    # the page itself: no token (a frame cannot send one), the hash is the capability
+    r = TestClient(app).get(f"/api/interactives/{w.sha}")
+    _check(f"interactive page {phase}", r, 200, "drag the arm", "tlp-runtime")
+
+
+def test_answers_stay_secret_until_release(interactive, with_handout):
     w = with_handout(two_blanks("zebracorn", "quokkaline"))
+    assert [s["type"] for s in lessons.steps(w.lid)] == ["slides", "interactive", "slides"]
     # the answers really are in the handout, so their absence below means something
     accepted = sorted(a for b in w.handout["blanks"] for a in b["answers"])
     assert accepted == ["quokkaline", "zebracorn"]
@@ -88,6 +107,7 @@ def test_answers_stay_secret_until_release(with_handout):
     r = student.get(f"{S}/state", params={"run_rev": run_rev + 1, "me_rev": 2})
     _check("an unchanged poll", r, 200, '"server_time"')
     assert "run" not in r.json() and "me" not in r.json()
+    _interactive_routes(student, w, "before")
 
     r = teacher.get(f"/api/teacher/runs/{rid}/live")
     _check("teacher poll", r, 200, '"run"', '"dashboard"', "aisha", student=False)
@@ -104,6 +124,7 @@ def test_answers_stay_secret_until_release(with_handout):
     _check("poll after release", r, 200, '"answers_released":true')
     r = teacher.get(f"/api/teacher/runs/{rid}/live")
     _check("teacher poll after release", r, 200, '"answers_released":true', student=False)
+    _interactive_routes(student, w, "after")
 
     # only the student's own handout carries them now
     r = student.get(f"{S}/handout")
