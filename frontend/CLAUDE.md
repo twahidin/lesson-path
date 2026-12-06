@@ -14,7 +14,9 @@ temporary database; ports 8999 and 5173 must be free, and it drives Chromium and
 one whole lesson: `e2e/lesson.spec.ts`, and one with a Word handout and an interactive:
 `e2e/notes-and-interactive.spec.ts`, whose fixtures are `handout.docx`, built by
 `backend/scripts/make_e2e_handout.py`, and `interactive.html`, which loads nothing from a CDN).
-Both specs share one backend: pick your own class by name.
+Both specs share one backend: pick your own class by name. The production image serves the
+build with Caddy (`Caddyfile`): `index.html` and the fallback `no-cache`, `/assets/*`
+`immutable` for a year, a missing asset 404 (`docs/deployment.md`, "Local image checks").
 
 ## Rules
 
@@ -63,7 +65,9 @@ release or once the grace is over, and shows "Answer: ..." for a wrong blank. Wi
 slides step shows the notes and hides the slide behind "Show slide"; any other step has a Notes
 button. The teacher's review screen is `features/teacher/HandoutReview.tsx`. Two highlighted
 answers separated only by a space read as ONE blank (put punctuation or a word between them).
-Blank saves and interactive reports never change the run's revision; release does.
+Blank saves and interactive reports never change the run's revision; release does, and so does
+the teacher fixing a blank's key after release (the handout's version moves, so it is fetched
+again with the new results).
 
 ## Polls
 

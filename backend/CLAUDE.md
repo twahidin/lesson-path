@@ -56,10 +56,16 @@ A service that must refuse an action for a reason the user can act on raises
 `app/modules/__init__.py` holds `REGISTRY`, the one place a step type is defined (`slides` and
 `interactive`). A module (`modules/base.py`) provides `validate` (clean settings or `ValueError`
 with a message for the teacher), `problem` (a warning when saved settings no longer fit the
-lesson), `summary` (the dashboard's per-step figure, from each student's `Cell`) and
-`tracks_activity` (feeds "stuck") and, optionally, `detail` and `student_events` (the teacher's
-detail routes look them up with `getattr`; a module without them answers 404). An interactive's per-student state lives in
-`services/step_states.py`; a step holding students' work is never removed nor retyped. Nothing else
+lesson), `summary` (the dashboard's per-step figure, from each student's `Cell`),
+`tracks_activity` (feeds "stuck") and `stuck_needs_report` (stuck only once the step has a
+`step_states` row from that student in this run with more than time on screen: the
+interactive's, so a page that makes no calls never flags its class) and, optionally, `detail`
+and `student_events` (the teacher's detail routes look them up with `getattr`; a module without
+them answers 404). An interactive's per-student state lives in `services/step_states.py`; a step
+holding students' work is never removed nor retyped. **Work** is a kept event or a
+`step_states` row with saved state, progress, a score, completion or `events > 0`
+(`lessons.STATE_WORK`); a row with only seconds or dropped events is no one's, and
+`replace_steps` deletes those of a removed or retyped step first. Nothing else
 switches on a type name; an unknown stored type answers 500, so never rename or remove one that
 has shipped. The front end mirrors the list in `src/modules/registry.tsx`
 (`registry.test.ts` fails when they differ).
@@ -72,6 +78,9 @@ has shipped. The front end mirrors the list in `src/modules/registry.tsx`
   saves and marks a student's blanks. **Answers are never in `blocks` nor in the snapshot**
   (`tests/test_secrecy.py`); release hands them over.
 - Blank saves and interactive reports never bump `runs.rev` / `run_members.rev`; release does.
+  `handouts.edit_blank` changes the version only when a blank's answers or match case really
+  change while a live run of the lesson has released its answers: then it bumps the version and
+  every live run's rev in the same transaction (each snapshot carries the version).
   Late writes get 10 s of grace after release or end. Interactive writes accept `open` or
   `review`, refuse `locked`, and only interactive steps take reports.
 - **Strict edits:** nothing holding student work is deleted; the foreign keys from work to steps
@@ -127,6 +136,9 @@ transaction.
   no lock. **Nothing slow or blocking inside a `with db.transaction()` block** (a subprocess, a
   conversion, a network call, a sleep, a wait on a `Future`): the lock is process-wide with no
   timeout. Do that work outside, then write.
+- Work is found by step and by student through indexes (`0008`): a query that looks for work,
+  or a delete that checks or cascades into it, must lead with `step_id` or `student_id` (or
+  `run_id`), never scan every event inside the write lock.
 - Schema changes are new numbered files in `app/migrations/` (`NNNN_name.sql`), applied in order
   at start-up by `db.migrate`, each in its own transaction with its `schema_migrations` row.
   Never edit a migration that has shipped. A rebuild of a table other tables reference starts

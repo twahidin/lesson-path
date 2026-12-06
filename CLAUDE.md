@@ -38,7 +38,8 @@ The backend started as a selective copy of the workshop tool
 - **Uploads:** `.pptx` (at most 50 MB), a `.docx` handout, and one `.html` interactive (5 MB). Slide images are PNG 1920 px wide;
   thumbnails 320 px wide.
 - **Stuck:** a student is stuck when online, on a step whose module tracks activity, with no
-  activity for 5 minutes.
+  activity for 5 minutes. On an interactive, only once its page has reported something besides
+  time on screen for that student in this run (a page that makes no calls is never stuck).
 - **Timer:** one per run, 10 s to 2 h, presets 5, 10, 15 min, "+2", clear; when it ends nothing
   locks (a cue only).
 - **Database:** every write through `with db.transaction() as conn:`; nothing slow inside one
@@ -62,14 +63,19 @@ The backend started as a selective copy of the workshop tool
 - **Secrecy:** answers are never in `blocks` and never in the run snapshot; they reach a student
   only in the release. `tests/test_secrecy.py` pins it.
 - **Revisions:** blank saves and interactive reports never bump `runs.rev` or
-  `run_members.rev` (so they cannot wake every poll); release does.
+  `run_members.rev` (so they cannot wake every poll); release does, and so does one other write:
+  a blank's answers or match case changed while a live run of the lesson has released its
+  answers (the handout's version and every live run's rev move together).
 - **Late writes:** 10 s of grace after release or end. Interactive writes accept an `open` or
   `review` step, refuse `locked`, and only interactive steps take reports.
-- **Strict edits:** nothing holding student work is deleted (a step with `step_states`, a blank
-  with saved answers); the foreign keys from work to steps and blanks have no `ON DELETE`.
+- **Strict edits:** nothing holding student work is deleted (a step with a kept event or a
+  `step_states` row that is work, a blank with saved answers); the foreign keys from work to steps
+  and blanks have no `ON DELETE`. Time on screen alone is no one's work: those rows go with a
+  removed or retyped step.
 - **Interactives:** uploaded `.html`, served at `GET /api/interactives/{sha}` with a CSP that
   sandboxes it (no network, scripts only from three CDNs) and a `window.lesson` runtime injected;
   per-student state is in `step_states`. Details in `backend/CLAUDE.md` and `frontend/CLAUDE.md`.
-- **Going live and load:** `docs/deployment.md` (Railway, one replica). `backend/scripts/seed_demo.py`
+- **Going live and load:** `docs/deployment.md` (Railway, one replica; the front end's Caddy
+  serves `index.html` `no-cache` and `/assets/*` immutable, a missing asset 404). `backend/scripts/seed_demo.py`
   seeds classes of students with a live run; `loadtest_poll.py` polls them; the numbers are in
   `docs/verification/2026-12-plan-2-load.md`.
