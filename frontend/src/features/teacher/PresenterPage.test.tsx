@@ -1,6 +1,7 @@
 import { act, fireEvent, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { serveRun, until, type RunWorld } from '../../test/runWorld'
+import type { Step } from '../../lib/types'
+import { change, runOf, serveRun, until, type RunWorld } from '../../test/runWorld'
 import { renderRoute } from '../../test/router'
 import PresenterPage from './PresenterPage'
 
@@ -171,5 +172,30 @@ describe('PresenterPage', () => {
       expect(exit).toHaveBeenCalledTimes(2)
       expect(request).not.toHaveBeenCalled()
     })
+  })
+
+  it('a new step gets a new frame: one interactive\'s preview memory never reaches the next', async () => {
+    const file = 'b2'.repeat(32)
+    const interactive = (id: number, title: string): Step => ({
+      id, position: id - 31, type: 'interactive', title, settings: { file, name: 'page.html' },
+    })
+    const { world } = mount({
+      run: runOf({ steps: [interactive(31, 'Part A'), interactive(32, 'Part B')], current_step: 0, current_slide: 0, slides: [] }),
+    })
+    const as = (f: HTMLElement) => f as HTMLIFrameElement
+    const send = (f: HTMLIFrameElement, data: unknown) =>
+      act(() => { window.dispatchEvent(new MessageEvent('message', { data, source: f.contentWindow })) })
+
+    const a = as(await screen.findByTitle('Part A'))
+    const postA = vi.spyOn(a.contentWindow!, 'postMessage').mockImplementation(() => {})
+    send(a, { tlp: 1, id: 's-1', call: 'save', state: { from: 'A' } })
+    await until(() => { expect(postA).toHaveBeenCalledWith({ tlp: 1, id: 's-1', ok: true, value: null }, '*') })
+
+    change(world, { current_step: 1 })
+    const b = as(await screen.findByTitle('Part B', undefined, { timeout: 3000 }))
+    expect(b).not.toBe(a) // the same file in a fresh frame, so the page loads again
+    const postB = vi.spyOn(b.contentWindow!, 'postMessage').mockImplementation(() => {})
+    send(b, { tlp: 1, id: 'l-1', call: 'load' })
+    await until(() => { expect(postB).toHaveBeenCalledWith({ tlp: 1, id: 'l-1', ok: true, value: null }, '*') })
   })
 })

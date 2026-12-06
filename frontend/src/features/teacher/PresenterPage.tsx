@@ -66,7 +66,9 @@ export default function PresenterPage() {
       className="presenter"
       onClick={() => { if (Date.now() - focusedAt.current >= FOCUS_GRACE_MS) void move('next') }}
     >
-      {run && step && View && run.status === 'live' && <View step={step} run={run} />}
+      {/* Keyed by step: two interactives in a row (even of one file) get a fresh frame each, so
+          one's preview memory never answers the next one's load. */}
+      {run && step && View && run.status === 'live' && <View key={step.id} step={step} run={run} />}
       <button
         type="button"
         className="presenter-fullscreen"
