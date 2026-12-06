@@ -20,6 +20,7 @@ from app.api.teacher import accounts as teacher_accounts
 from app.api.teacher import auth as teacher_auth
 from app.api.teacher import backup as teacher_backup
 from app.api.teacher import classes as teacher_classes
+from app.api.teacher import handouts as teacher_handouts
 from app.api.teacher import lessons as teacher_lessons
 from app.api.teacher import runs as teacher_runs
 from app.config import settings
@@ -130,6 +131,7 @@ app.include_router(teacher_accounts.router)
 app.include_router(teacher_backup.router)
 app.include_router(teacher_classes.router)
 app.include_router(teacher_lessons.router)
+app.include_router(teacher_handouts.router)
 app.include_router(teacher_runs.router)
 app.include_router(student_api.router)
 

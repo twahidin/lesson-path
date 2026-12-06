@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 from app import modules
 from app.api.deps import get_teacher
-from app.services import decks, lessons
+from app.services import decks, handouts, lessons
 
 router = APIRouter(prefix="/api/teacher/lessons", tags=["teacher"])
 
@@ -48,6 +48,7 @@ def _detail(lid: int, row: Any) -> dict[str, Any]:
         "id": lid,
         "title": row["title"],
         "deck": decks.view(lid),
+        "handout": handouts.summary(lid),
         "steps": lessons.steps(lid),
         "problems": lessons.problems(lid),
         "module_types": _module_types(),
