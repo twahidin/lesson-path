@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { api, ApiError, BASE, failureMessage } from '../lib/api'
 import { attachLessonBridge, type LessonHandlers } from '../modules/interactive/bridge'
 import { createReporter, type Reporter } from '../modules/interactive/reporter'
+import { throttledSaves } from '../modules/interactive/saves'
 
 /** Where a page's calls go:
  *  - `live` (the step is open and the run live): reports, saves and loads reach the server;
@@ -25,39 +26,6 @@ interface Props {
   title: string
   mode: FrameMode
   stepId: number
-}
-
-/** One write at a time: a save that comes while one is in flight waits, and a later one replaces
- *  it, so a page that saves in a loop costs two requests, not hundreds. Every caller is answered:
- *  the waiting ones with the outcome of the write that carried their (or a later) state. */
-function singleFlight(write: (state: unknown) => Promise<void>): (state: unknown) => Promise<void> {
-  type Waiter = { resolve(): void; reject(e: unknown): void }
-  let busy = false
-  let queued: { state: unknown; waiters: Waiter[] } | null = null
-  const start = (state: unknown, waiters: Waiter[]) => {
-    busy = true
-    let done: Promise<void>
-    try {
-      done = write(state)
-    } catch (e) {
-      done = Promise.reject(e)
-    }
-    done.then(
-      () => waiters.forEach((w) => w.resolve()),
-      (e: unknown) => waiters.forEach((w) => w.reject(e)),
-    ).finally(() => {
-      busy = false
-      const next = queued
-      queued = null
-      if (next) start(next.state, next.waiters)
-    })
-  }
-  return (state) => new Promise<void>((resolve, reject) => {
-    const waiter = { resolve, reject }
-    if (!busy) start(state, [waiter])
-    else if (queued) { queued.state = state; queued.waiters.push(waiter) }
-    else queued = { state, waiters: [waiter] }
-  })
 }
 
 /** Loads share one request: a load made while one is in flight takes that one's answer (its
@@ -109,8 +77,10 @@ async function serverLoad(stepId: number): Promise<unknown> {
 /** An uploaded interactive in a sandboxed frame that fills its box, with the bridge answering the
  *  page's `lesson` calls as `mode` says. The bridge is attached before the page can load (a page
  *  may call `lesson.load()` while it is still loading) and again on each `load` event. A change of
- *  mode keeps the page as it is: from `live`, the reporter first sends what it held. The page is
- *  told nothing about the student: its address is the file's alone. */
+ *  mode keeps the page as it is: from `live`, the reporter first sends what it held, and a save
+ *  waiting its turn goes at once. Live saves start at most one a second (`throttledSaves`), and a
+ *  load waits for the saves the page already made, so it never reads the server before them. The
+ *  page is told nothing about the student: its address is the file's alone. */
 export default function InteractiveFrame({ file, title, mode, stepId }: Props) {
   const frameRef = useRef<HTMLIFrameElement>(null)
   const now = useRef({ mode, stepId })
@@ -118,31 +88,34 @@ export default function InteractiveFrame({ file, title, mode, stepId }: Props) {
   useLayoutEffect(() => { now.current = { mode, stepId } }, [mode, stepId])
 
   // One handlers object for the frame's life; each call reads the mode it is made in.
-  const [handlers] = useState<LessonHandlers>(() => {
+  const [{ handlers, saves }] = useState(() => {
     let memory: unknown = null
-    // Saves sent so far: a load that started before the latest one may not have it.
+    // Saves made so far: a load that started before the latest one may not have it.
     let writes = 0
-    const save = singleFlight((state) => liveSave(now.current.stepId, state))
+    // A save belongs to the step it was made on, whenever its turn comes.
+    const saves = throttledSaves<{ stepId: number; state: unknown }>((s) => liveSave(s.stepId, s.state))
     const load = sharedLoad(() => serverLoad(now.current.stepId), () => writes)
-    return {
+    const handlers: LessonHandlers = {
       progress: (v) => reporter.current?.progress(v),
       score: (points, max) => reporter.current?.score(points, max),
       event: (name, data) => reporter.current?.event(name, data),
       complete: () => reporter.current?.complete(),
       dropped: () => reporter.current?.dropped(),
       save: (state) => {
-        const { mode: m } = now.current
+        const { mode: m, stepId: sid } = now.current
         if (m === 'preview') { memory = state; return Promise.resolve() }
         if (m === 'review') return Promise.resolve()
         writes += 1
-        return save(state)
+        return saves.save({ stepId: sid, state })
       },
-      load: () => (now.current.mode === 'preview' ? Promise.resolve(memory) : load()),
+      load: () => (now.current.mode === 'preview' ? Promise.resolve(memory) : saves.settled().then(() => load())),
     }
+    return { handlers, saves }
   })
 
   // A layout effect, like the bridge's: no call the page makes once it is attached finds no
-  // reporter, and a turn to review sends what was held in the same commit.
+  // reporter, and a turn to review (or the frame going away) sends what was held, and a save
+  // waiting its turn, in the same commit.
   useLayoutEffect(() => {
     if (mode !== 'live') return
     const r = createReporter(stepId)
@@ -150,8 +123,9 @@ export default function InteractiveFrame({ file, title, mode, stepId }: Props) {
     return () => {
       if (reporter.current === r) reporter.current = null
       r.dispose()
+      saves.flush()
     }
-  }, [mode, stepId])
+  }, [mode, stepId, saves])
 
   useLayoutEffect(() => {
     const frame = frameRef.current

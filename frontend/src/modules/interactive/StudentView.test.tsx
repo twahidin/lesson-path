@@ -120,7 +120,7 @@ describe('interactive StudentView', () => {
     send({ tlp: 1, id: 's-3', call: 'save', state: {} })
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
     send({ tlp: 1, id: 's-4', call: 'save', state: {} })
-    await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2), { timeout: 3000 }) // a second after s-3
     expect(post.mock.calls.map(([m]) => m)).toEqual([
       { tlp: 1, id: 's-3', ok: false, error: 'Saved state is over 64 KB' },
       { tlp: 1, id: 's-4', ok: false, error: "Couldn't reach the server. Try again." },
@@ -135,23 +135,67 @@ describe('interactive StudentView', () => {
     await waitFor(() => expect(post).toHaveBeenCalledWith({ tlp: 1, id: 'l-2', ok: true, value: null }, '*'))
   })
 
-  it('live, a burst of saves sends one at a time, the latest last, and answers every one', async () => {
+  it('live, 20 saves within a second start at most 2 requests, a second apart, the latest last, and all are answered', async () => {
     const bodies: unknown[] = []
-    let open!: () => void
-    const gate = new Promise<void>((r) => { open = r })
+    const at: number[] = []
     server.use(http.post(`${ORIGIN}/api/student/steps/save`, async ({ request }) => {
+      at.push(Date.now())
       bodies.push(await request.json())
-      await gate
       return new HttpResponse(null, { status: 204 })
     }))
     render(<StudentView step={step} run={run()} following access="open" />)
     const { post, send } = wire(frame())
-    for (let i = 0; i < 20; i += 1) send({ tlp: 1, id: `b-${i}`, call: 'save', state: { i } })
-    await waitFor(() => expect(bodies).toHaveLength(1))
-    open()
-    await waitFor(() => expect(post).toHaveBeenCalledTimes(20))
+    for (let i = 0; i < 20; i += 1) {
+      send({ tlp: 1, id: `b-${i}`, call: 'save', state: { i } })
+      await act(() => new Promise((r) => setTimeout(r, 30))) // each one answered before the next
+    }
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(20), { timeout: 3000 })
     expect(bodies).toEqual([{ step_id: 21, state: { i: 0 } }, { step_id: 21, state: { i: 19 } }])
+    expect(at[1] - at[0]).toBeGreaterThanOrEqual(950)
     expect(post.mock.calls.every(([m]) => (m as { ok: boolean }).ok)).toBe(true)
+  })
+
+  it('live, a load after a save that has not gone yet waits for it, and returns what it saved', async () => {
+    let stored: unknown = null
+    server.use(
+      http.post(`${ORIGIN}/api/student/steps/save`, async ({ request }) => {
+        const { state } = (await request.json()) as { state: unknown }
+        await new Promise((r) => setTimeout(r, 30)) // a slow write
+        stored = state
+        return new HttpResponse(null, { status: 204 })
+      }),
+      http.post(`${ORIGIN}/api/student/steps/load`, () => HttpResponse.json({ state: stored })),
+    )
+    render(<StudentView step={step} run={run()} following access="open" />)
+    const { post, send } = wire(frame())
+    send({ tlp: 1, id: 's-1', call: 'save', state: { v: 1 } })
+    send({ tlp: 1, id: 's-2', call: 'save', state: { v: 2 } }) // waits its turn
+    send({ tlp: 1, id: 'l-1', call: 'load' })
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(3), { timeout: 3000 })
+    const byId = Object.fromEntries(post.mock.calls.map(([m]) => [(m as { id: string }).id, m]))
+    expect(byId['l-1']).toEqual({ tlp: 1, id: 'l-1', ok: true, value: { v: 2 } })
+  })
+
+  it.each([
+    ['the frame goes away', (view: ReturnType<typeof render>) => view.unmount()],
+    ['the step turns to review', (view: ReturnType<typeof render>) =>
+      view.rerender(<StudentView step={step} run={run({ current_step: 1 })} following access="review" />)],
+  ])('a save waiting its turn is sent at once when %s', async (_, leave) => {
+    const bodies: unknown[] = []
+    server.use(http.post(`${ORIGIN}/api/student/steps/save`, async ({ request }) => {
+      bodies.push(await request.json())
+      return new HttpResponse(null, { status: 204 })
+    }))
+    const view = render(<StudentView step={step} run={run()} following access="open" />)
+    const { send } = wire(frame())
+    send({ tlp: 1, id: 's-1', call: 'save', state: { v: 1 } })
+    await waitFor(() => expect(bodies).toHaveLength(1))
+    send({ tlp: 1, id: 's-2', call: 'save', state: { v: 2 } })
+    await settle()
+    expect(bodies).toHaveLength(1) // throttled
+    act(() => { leave(view) })
+    await waitFor(() => expect(bodies).toHaveLength(2), { timeout: 300 })
+    expect(bodies[1]).toEqual({ step_id: 21, state: { v: 2 } })
   })
 
   it.each([

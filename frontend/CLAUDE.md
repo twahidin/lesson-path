@@ -48,7 +48,11 @@ agree). The registry is in the students' download, so a teacher-only editor of a
 (sandbox exactly `allow-scripts allow-forms allow-modals`, never `allow-same-origin`). `bridge.ts`
 checks every message again and answers every `save` and `load` (the page's runtime has no reply
 timeout), even after a re-attach; `reporter.ts` sends reports about once a second, with time on
-screen every 30 s. A frame is `live`, `review` or `preview` (`FrameMode`).
+screen every 30 s. **A frame starts at most one save a second** (`saves.ts`: one in flight,
+coalesced to the latest state, every call answered; a waiting save goes at once when the step
+stops being live or the frame goes away), and a `load` waits until the saves the page already
+made are answered, so it never reads the server before them. A frame is `live`, `review` or
+`preview` (`FrameMode`).
 
 ## Handout (notes)
 
