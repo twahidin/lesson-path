@@ -184,6 +184,7 @@ export default function LessonEditor() {
         onChange={(handout) => setLesson((cur) => (cur ? { ...cur, handout } : cur))}
       />
       <StepsEditor
+        lessonId={lid}
         steps={draft}
         deck={lesson.deck}
         problems={problems}

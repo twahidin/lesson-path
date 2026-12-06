@@ -20,7 +20,8 @@ export const lessonDetail: LessonDetail = {
   },
   steps: [{ id: 11, position: 1, type: 'slides', title: 'Intro', settings: { first: 1, last: 2 } }],
   problems: [],
-  module_types: [{ type: 'slides', label: 'Slides' }],
+  // Every type the backend registers (`backend/app/modules/__init__.py`), as it lists them.
+  module_types: [{ type: 'slides', label: 'Slides' }, { type: 'interactive', label: 'Interactive' }],
   handout: null,
 }
 

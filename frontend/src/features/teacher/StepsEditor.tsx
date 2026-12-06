@@ -1,3 +1,4 @@
+import { Suspense } from 'react'
 import { MODULES, isStepType } from '../../modules/registry'
 import type { DeckView } from '../../lib/types'
 
@@ -11,6 +12,8 @@ export interface DraftStep {
 }
 
 interface Props {
+  /** The lesson these steps belong to (a step's editor may upload a file to it). */
+  lessonId: number
   steps: DraftStep[]
   deck: DeckView | null
   problems: string[]
@@ -89,7 +92,12 @@ export default function StepsEditor(p: Props) {
                 </button>
               </div>
               {mod
-                ? <mod.SettingsEditor stepNumber={i + 1} settings={s.settings} deck={p.deck} onChange={(settings) => patch(i, { settings })} />
+                ? (
+                  <Suspense fallback={<p className="muted">Loading…</p>}>
+                    <mod.SettingsEditor stepNumber={i + 1} lessonId={p.lessonId} settings={s.settings}
+                      deck={p.deck} onChange={(settings) => patch(i, { settings })} />
+                  </Suspense>
+                )
                 : <p className="muted">This step type is not available here.</p>}
               {p.stepError?.index === i && <p role="alert" className="error">{p.stepError.message}</p>}
             </li>

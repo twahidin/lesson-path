@@ -241,6 +241,29 @@ describe('LessonEditor steps', () => {
     }))
   })
 
+  it('adds an interactive step, uploads its page to this lesson and saves {file, name}', async () => {
+    const sha = 'c3'.repeat(32)
+    let body: unknown = null
+    server.use(
+      http.get(URL7, () => HttpResponse.json(withDeck(lessonDetail.deck))),
+      http.post(`${URL7}/interactives`, () => HttpResponse.json({ file: sha, name: 'angles.html', size: 900 })),
+      http.put(`${URL7}/steps`, async ({ request }) => {
+        body = await request.json()
+        return HttpResponse.json({ steps: [], problems: [] })
+      }),
+    )
+    mount()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Add interactive step' }))
+    const input = await screen.findByLabelText('Step 1 HTML file')
+    await user.upload(input, new File(['<p>hi</p>'], 'angles.html', { type: 'text/html' }))
+    await screen.findByText('angles.html')
+    await user.click(screen.getByRole('button', { name: 'Save steps' }))
+    await waitFor(() => expect(body).toEqual({
+      steps: [{ type: 'interactive', title: '', settings: { file: sha, name: 'angles.html' } }],
+    }))
+  })
+
   it('edits first and last, and shows the slide at each end', async () => {
     serve(lessonDetail)
     mount()

@@ -2,8 +2,9 @@ import { getToken, onUnauthorized, type Scope } from './auth'
 import { clientId } from './drafts'
 import type { AnswerItem, RunNotesDetail, StudentHandoutData, TeacherHandout } from '../features/handout/types'
 import type {
-  ClassDetail, ClassSummary, LessonDetail, LessonSummary, LiveRunRow, MemberSnapshot, RunLive,
-  RunSnapshot, Step, StepInput, StudentRow, StudentState, TeacherAccount, TeacherMe,
+  ClassDetail, ClassSummary, InteractiveUpload, LessonDetail, LessonSummary, LiveRunRow,
+  MemberSnapshot, RunLive, RunSnapshot, Step, StepInput, StepReport, StudentRow, StudentState,
+  TeacherAccount, TeacherMe,
 } from './types'
 
 export const BASE = (import.meta.env.VITE_API_BASE ?? 'http://localhost:8000').replace(/\/+$/, '')
@@ -108,6 +109,19 @@ async function publicRequest<T>(method: string, path: string, body: unknown): Pr
 const t = <T>(method: string, path: string, body?: unknown, init?: RequestInit) =>
   request<T>('teacher', method, path, body, init)
 
+/** A report's body, field by field: nothing the caller adds beside these reaches the server. */
+function reportBody(stepId: number, r: StepReport) {
+  return {
+    step_id: stepId,
+    progress: r.progress,
+    score: r.score && { points: r.score.points, max: r.score.max },
+    completed: r.completed,
+    events: r.events?.map((e) => ({ name: e.name, data: e.data })),
+    dropped: r.dropped,
+    seconds: r.seconds,
+  }
+}
+
 export const api = {
   /** Public sign-in routes (`/api/signin*`, Task 4): no bearer is sent, and they may carry a
    *  student id, which the student routes below never do. */
@@ -145,6 +159,18 @@ export const api = {
     saveAnswers: (items: AnswerItem[], init?: RequestInit) =>
       request<{ saved: number[]; ignored: number[] }>(
         'student', 'POST', '/api/student/handout/answers', { client: clientId(), answers: items }, init),
+    /** An interactive step's report (204). A step that is open or in review takes it; 409 for a
+     *  locked step or no live lesson; 422 refuses the whole report for one bad figure. `init`
+     *  lets a page that is going away send it with `keepalive`. */
+    report: (stepId: number, report: StepReport, init?: RequestInit) =>
+      request<void>('student', 'POST', '/api/student/steps/report', reportBody(stepId, report), init),
+    /** Keeps the page's state for this student and step (204). 409 as for `report`; 422 over
+     *  64 KB, or for JSON the server cannot keep. */
+    save: (stepId: number, state: unknown) =>
+      request<void>('student', 'POST', '/api/student/steps/save', { step_id: stepId, state }),
+    /** What the student last saved on the step, null before any save. */
+    load: (stepId: number) =>
+      request<{ state: unknown }>('student', 'POST', '/api/student/steps/load', { step_id: stepId }),
   },
 
   /** The teacher's console: ids go in the URL path, never a body or query string. */
@@ -208,6 +234,13 @@ export const api = {
         return t<TeacherHandout>('PUT', `/api/teacher/lessons/${lid}/handout`, form)
       },
       handout: (lid: number) => t<TeacherHandout>('GET', `/api/teacher/lessons/${lid}/handout`),
+      /** Stores an interactive's page (one .html / .htm file, UTF-8, at most 5 MB): 415 not HTML,
+       *  413 too large, 422 not UTF-8. The step's settings take the `file` and `name` back. */
+      uploadInteractive: (lid: number, file: File) => {
+        const form = new FormData()
+        form.append('file', file)
+        return t<InteractiveUpload>('POST', `/api/teacher/lessons/${lid}/interactives`, form)
+      },
       removeHandout: (lid: number) => t<void>('DELETE', `/api/teacher/lessons/${lid}/handout`),
       setSlides: (lid: number, sectionId: number, slides: number[]) =>
         t<TeacherHandout>('PUT', `/api/teacher/lessons/${lid}/handout/sections/${sectionId}/slides`, { slides }),

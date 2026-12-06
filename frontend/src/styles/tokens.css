@@ -36,6 +36,10 @@
   --scrim: rgba(6, 17, 13, 0.74);
   --on-scrim: #f4f6f8;
 
+  /* Behind an uploaded interactive: such pages are written for a white page and seldom set a
+   * background of their own, so it stays white in both themes. */
+  --frame-bg: #ffffff;
+
   --radius: 10px;
   --display: 'Sora Variable', ui-sans-serif, system-ui, sans-serif;
   --sans: 'Instrument Sans Variable', ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;

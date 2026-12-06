@@ -1,21 +1,28 @@
 import type { Dashboard as DashboardData, DashboardCell, DashboardStudent } from '../../lib/types'
-
-/** The step's live summary in words. Slides report `viewed` of `of`; a step type without that
- *  shape shows nothing rather than a guess. */
-function summaryText(summary: Record<string, unknown>): string {
-  const { viewed, of } = summary
-  return typeof viewed === 'number' && typeof of === 'number' ? `${viewed} of ${of} viewed` : ''
-}
+import { isStepType, MODULES } from '../../modules/registry'
 
 /** "Step 3 · Title", or "Step 3" for a step with no title (titles are optional). `position` is
  *  the step's 0-based position. */
 const stepLabel = (position: number, title: string | undefined) =>
   title ? `Step ${position + 1} · ${title}` : `Step ${position + 1}`
 
-/** A student's cell: "Opened" once they have reached the step, else a dash. (Task 14 gives each
- *  step type its own cell.) */
-const cellText = (cell: DashboardCell | undefined) =>
-  cell && cell.status !== 'not_started' ? 'Opened' : '—'
+/** A cell's status in words, for a step type with no cell of its own. */
+const STATUS: Record<DashboardCell['status'], string> = {
+  not_started: '—', opened: 'Opened', in_progress: 'In progress', done: 'Done',
+}
+
+/** A student's cell for one step: the step type's own `Cell` when it has one, else the status in
+ *  words; a dash for a step the student has no cell for. */
+function StepCell({ type, cell }: { type: string; cell: DashboardCell | undefined }) {
+  if (!cell) return <>—</>
+  const Cell = isStepType(type) ? MODULES[type].Cell : undefined
+  return Cell ? <Cell cell={cell} /> : <>{STATUS[cell.status] ?? '—'}</>
+}
+
+/** The step's live summary in words, as its module says it; nothing for a step type this device
+ *  does not know. */
+const summaryText = (type: string, summary: Record<string, unknown>) =>
+  isStepType(type) ? MODULES[type].summaryText(summary) : ''
 
 function where(s: DashboardStudent, titles: Map<number, string>): string {
   if (s.done) return 'Done'
@@ -46,7 +53,7 @@ export default function Dashboard({
                 {dashboard.steps.map((st) => (
                   <th scope="col" key={st.id}>
                     <span className="dash-step">{stepLabel(st.position, st.title)}</span>
-                    <span className="dash-summary">{summaryText(st.summary)}</span>
+                    <span className="dash-summary">{summaryText(st.type, st.summary)}</span>
                   </th>
                 ))}
                 {notes && (
@@ -72,7 +79,7 @@ export default function Dashboard({
                     {s.stuck && <strong className="dash-flag"> Stuck</strong>}
                   </td>
                   {dashboard.steps.map((st) => (
-                    <td key={st.id}>{cellText(s.steps[String(st.id)])}</td>
+                    <td key={st.id}><StepCell type={st.type} cell={s.steps[String(st.id)]} /></td>
                   ))}
                   {notes && (
                     <td>

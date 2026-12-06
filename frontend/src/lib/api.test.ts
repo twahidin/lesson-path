@@ -4,11 +4,19 @@ import { api, ApiError, request } from './api'
 import { getStudentToken, getTeacherToken, setStudentToken, setTeacherToken } from './auth'
 import { ORIGIN, recordAll, reply, server } from '../test/msw'
 
-/** Every key of every object in a parsed JSON body. */
-function keysOf(v: unknown, out: string[] = []): string[] {
-  if (Array.isArray(v)) v.forEach((x) => keysOf(x, out))
+/** An interactive page's own JSON: the `state` a save carries and each event's `data`. The
+ *  server stores it as the page gave it and never reads an id from it, so a key inside it names
+ *  nothing (and `save(7, {class_id: 1})` is a page saving that object). Only these two places. */
+const pageData = (path: string[]) =>
+  (path.length === 1 && path[0] === 'state') ||
+  (path.length === 3 && path[0] === 'events' && path[2] === 'data')
+
+/** Every key of every object in a parsed JSON body, except inside the page's own data. */
+function keysOf(v: unknown, out: string[] = [], path: string[] = []): string[] {
+  if (pageData(path)) return out
+  if (Array.isArray(v)) v.forEach((x, i) => keysOf(x, out, [...path, String(i)]))
   else if (v && typeof v === 'object') {
-    for (const [k, x] of Object.entries(v)) { out.push(k); keysOf(x, out) }
+    for (const [k, x] of Object.entries(v)) { out.push(k); keysOf(x, out, [...path, k]) }
   }
   return out
 }
@@ -49,6 +57,16 @@ describe('api.student', () => {
     expect(keysOf(seen[0].json)).toContainEqual(expect.stringMatching(ID_KEYS))
     expect(seen[1].url).toMatch(ID_KEYS)
   })
+
+  it("passes over only the page's own data: a save's top-level state and an event's data", () => {
+    const leak = expect.stringMatching(ID_KEYS)
+    expect(keysOf({ step_id: 1, state: { class_id: 1 } })).not.toContainEqual(leak)
+    expect(keysOf({ events: [{ name: 'a', data: { run_id: 2 } }] })).not.toContainEqual(leak)
+    expect(keysOf({ class_id: 1, state: {} })).toContainEqual(leak)
+    expect(keysOf({ events: [{ name: 'a', data: 1, student_id: 3 }] })).toContainEqual(leak)
+    expect(keysOf({ score: { state: { run_id: 2 } } })).toContainEqual(leak)
+    expect(keysOf({ data: { class_id: 1 } })).toContainEqual(leak)
+  })
 })
 
 describe('api.student calls', () => {
@@ -82,6 +100,36 @@ describe('api.student calls', () => {
   })
 })
 
+describe('api.student interactive steps', () => {
+  it('report, save and load put the step id and their own fields in the body; report passes keepalive', async () => {
+    const seen = recordAll()
+    setStudentToken('s')
+    await api.student.report(9, {
+      progress: 0.5, score: { points: 1, max: 2 }, completed: true,
+      events: [{ name: 'a', data: { x: 1 } }], dropped: 3, seconds: 30,
+    })
+    await api.student.report(9, { seconds: 4 }, { keepalive: true })
+    await api.student.save(9, { answers: ['90'] })
+    await api.student.load(9)
+    expect(seen.map((s) => [s.method, s.path, s.json, s.authorization, s.raw.keepalive])).toEqual([
+      ['POST', '/api/student/steps/report', {
+        step_id: 9, progress: 0.5, score: { points: 1, max: 2 }, completed: true,
+        events: [{ name: 'a', data: { x: 1 } }], dropped: 3, seconds: 30,
+      }, 'Bearer s', false],
+      ['POST', '/api/student/steps/report', { step_id: 9, seconds: 4 }, 'Bearer s', true],
+      ['POST', '/api/student/steps/save', { step_id: 9, state: { answers: ['90'] } }, 'Bearer s', false],
+      ['POST', '/api/student/steps/load', { step_id: 9 }, 'Bearer s', false],
+    ])
+  })
+
+  it('report sends only the fields it knows', async () => {
+    const seen = recordAll()
+    setStudentToken('s')
+    await api.student.report(9, { progress: 1, extra: 1, score: { points: 1, max: 1, over: 2 } } as never)
+    expect(seen[0].json).toEqual({ step_id: 9, progress: 1, score: { points: 1, max: 1 } })
+  })
+})
+
 describe('api.teacher', () => {
   it('each call uses the verb, path and body the backend expects', async () => {
     const seen = recordAll()
@@ -96,6 +144,18 @@ describe('api.teacher', () => {
       ['POST', '/api/teacher/accounts', { username: 'ada', password: 'pw' }],
       ['DELETE', '/api/teacher/accounts/5', null],
     ])
+  })
+
+  it('uploadInteractive posts the file as multipart to the lesson', async () => {
+    let got: FormDataEntryValue | null = null
+    server.use(http.post(`${ORIGIN}/api/teacher/lessons/7/interactives`, async ({ request }) => {
+      got = (await request.formData()).get('file')
+      return HttpResponse.json({ file: 'f'.repeat(64), name: 'a.html', size: 5 })
+    }))
+    setTeacherToken('t')
+    const res = await api.teacher.lessons.uploadInteractive(7, new File(['<p>x'], 'a.html', { type: 'text/html' }))
+    expect(res).toEqual({ file: 'f'.repeat(64), name: 'a.html', size: 5 })
+    expect((got as File | null)?.name).toBe('a.html')
   })
 
   it('has the namespaces the later tasks fill', () => {

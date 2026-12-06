@@ -92,6 +92,22 @@ button.stepbar-step:focus-visible { outline: 3px solid var(--accent); outline-of
 }
 .slide-pager { display: flex; align-items: center; justify-content: center; gap: 16px; }
 
+/* An uploaded interactive: the page fills the step, below the step bar and title. */
+.interactive-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--frame-bg);
+}
+.interactive-view { height: calc(100vh - 256px); height: calc(100dvh - 256px); min-height: 320px; }
+/* In a stretch the step's Back and Next sit below it: leave them room. */
+.learn-step:has(.learn-controls > *) .interactive-view {
+  height: calc(100vh - 320px);
+  height: calc(100dvh - 320px);
+}
+
 /* A slides step with a handout: the notes, with the slide beside them on request. */
 .slide-notes-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
 .slide-notes-bar .slide-pager { justify-content: flex-start; }

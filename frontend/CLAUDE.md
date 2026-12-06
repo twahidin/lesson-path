@@ -34,10 +34,18 @@ one whole lesson: `e2e/lesson.spec.ts`).
 ## Step types: the module registry
 
 `src/modules/registry.tsx` maps each step type to its UI: `StudentView`, `SettingsEditor`,
-`ProjectorView` and `defaultSettings` (`src/modules/types.ts`). Pages never switch on a type
-name: they look it up in `MODULES` and guard with `isStepType`, so a step type the device does
-not know shows a message instead of crashing. It mirrors `backend/app/modules`
-(`registry.test.ts` checks the two lists agree).
+`ProjectorView`, `defaultSettings`, the dashboard's `summaryText` and, optionally, its own
+dashboard `Cell` (`src/modules/types.ts`). Pages never switch on a type name: they look it up in
+`MODULES` and guard with `isStepType`, so a step type the device does not know shows a message
+instead of crashing. It mirrors `backend/app/modules` (`registry.test.ts` checks the two lists
+agree). The registry is in the students' download, so a teacher-only editor of any size is
+`lazy()` there (the interactive's is) and rendered inside a `Suspense` (`StepsEditor`).
+
+**Interactives** (`modules/interactive/`): the page runs in `components/InteractiveFrame.tsx`
+(sandbox exactly `allow-scripts allow-forms allow-modals`, never `allow-same-origin`). `bridge.ts`
+checks every message again and answers every `save` and `load` (the page's runtime has no reply
+timeout), even after a re-attach; `reporter.ts` sends reports about once a second, with time on
+screen every 30 s. A frame is `live`, `review` or `preview` (`FrameMode`).
 
 ## Polls
 

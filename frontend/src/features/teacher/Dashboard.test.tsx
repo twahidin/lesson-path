@@ -61,7 +61,7 @@ describe('Dashboard', () => {
     expect(within(row('Cy')).getAllByRole('cell').slice(2).map((c) => c.textContent)).toEqual(['—', '—'])
   })
 
-  it('reads each cell by its status, and a cell past opened still reads Opened until Task 14', () => {
+  it('reads a slides cell by its status: a dash, Opened, In progress or Done', () => {
     render(<Dashboard dashboard={data({
       students: [
         student({ steps: { '11': cell('in_progress', { progress: 0.5 }), '12': cell('done', { progress: 1 }) } }),
@@ -69,8 +69,21 @@ describe('Dashboard', () => {
       ],
       online: 2, of: 2,
     })} />)
-    expect(within(row('Aisha')).getAllByRole('cell').slice(2).map((c) => c.textContent)).toEqual(['Opened', 'Opened'])
+    expect(within(row('Aisha')).getAllByRole('cell').slice(2).map((c) => c.textContent)).toEqual(['In progress', 'Done'])
     expect(within(row('Bo')).getAllByRole('cell').slice(2).map((c) => c.textContent)).toEqual(['—', 'Opened'])
+  })
+
+  it('a step type this device does not know shows no summary, and its cells by status', () => {
+    render(<Dashboard dashboard={data({
+      students: [student({ steps: { '11': OPENED, '13': cell('done') } })],
+      steps: [
+        { id: 11, position: 0, type: 'slides', title: 'Intro', summary: { viewed: 4, of: 5 } },
+        { id: 13, position: 1, type: 'poll', title: 'Vote', summary: { viewed: 9, of: 9, done: 1, of_: 2 } },
+      ],
+      online: 1, of: 1,
+    })} />)
+    expect(screen.getByRole('columnheader', { name: /Vote/ }).querySelector('.dash-summary')?.textContent).toBe('')
+    expect(within(row('Aisha')).getAllByRole('cell').slice(2).map((c) => c.textContent)).toEqual(['Opened', 'Done'])
   })
 
   it('names a step with no title by its number, and puts the number before a title', () => {
@@ -130,5 +143,61 @@ describe('Dashboard notes column', () => {
     expect(screen.queryByRole('columnheader', { name: /Notes/ })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Details' })).toBeNull()
     expect(screen.getAllByRole('columnheader')).toHaveLength(4)
+  })
+})
+
+describe('Dashboard interactive column', () => {
+  const quiz = (over: Partial<DashboardData> = {}) => data({
+    students: [
+      student({ steps: { '11': OPENED, '14': cell('done', { progress: 1, score: 7, max: 10, seconds: 250 }) } }),
+      student({ id: 2, name: 'Bo', steps: { '11': OPENED, '14': cell('in_progress', { progress: 0.4, seconds: 75 }) } }),
+      student({ id: 3, name: 'Cy', steps: { '11': OPENED, '14': cell('opened', { seconds: 20 }) } }),
+      student({ id: 4, name: 'Di', steps: { '11': OPENED, '14': NOT_STARTED } }),
+    ],
+    steps: [
+      { id: 11, position: 0, type: 'slides', title: 'Intro', summary: { viewed: 4, of: 4 } },
+      { id: 14, position: 1, type: 'interactive', title: 'Angles', summary: { done: 1, of: 4, mean_score_pct: 70 } },
+    ],
+    online: 4, of: 4,
+    ...over,
+  })
+  const quizCell = (name: string) => within(row(name)).getAllByRole('cell')[3]
+
+  it('the column summary is the module\'s: done of the class, with the mean score', () => {
+    render(<Dashboard dashboard={quiz()} />)
+    expect(screen.getByRole('columnheader', { name: /Angles/ })).toHaveTextContent('1 of 4 done · mean score 70%')
+    expect(screen.getByRole('columnheader', { name: /Intro/ })).toHaveTextContent('4 of 4 viewed')
+  })
+
+  it('leaves the mean out when nobody has a score', () => {
+    const d = quiz()
+    d.steps[1].summary = { done: 0, of: 4, mean_score_pct: null }
+    render(<Dashboard dashboard={d} />)
+    const head = screen.getByRole('columnheader', { name: /Angles/ })
+    expect(head).toHaveTextContent('0 of 4 done')
+    expect(head).not.toHaveTextContent(/mean/)
+  })
+
+  it('shows progress, the score, Done and the time spent', () => {
+    render(<Dashboard dashboard={quiz()} />)
+    const done = quizCell('Aisha')
+    expect(within(done).getByRole('progressbar', { name: 'Progress' })).toHaveAttribute('value', '1')
+    expect(within(done).getByText('7/10')).toBeInTheDocument()
+    expect(within(done).getByText('Done')).toBeInTheDocument()
+    expect(within(done).getByText('4 min')).toBeInTheDocument()
+
+    const going = quizCell('Bo')
+    expect(within(going).getByRole('progressbar', { name: 'Progress' })).toHaveAttribute('value', '0.4')
+    expect(within(going).queryByText('Done')).toBeNull()
+    expect(within(going).queryByText(/\//)).toBeNull()
+    expect(within(going).getByText('1 min')).toBeInTheDocument()
+  })
+
+  it('a cell opened with nothing reported shows Opened and the seconds; one not started a dash', () => {
+    render(<Dashboard dashboard={quiz()} />)
+    expect(within(quizCell('Cy')).queryByRole('progressbar')).toBeNull()
+    expect(quizCell('Cy')).toHaveTextContent('Opened')
+    expect(quizCell('Cy')).toHaveTextContent('20 s')
+    expect(quizCell('Di').textContent).toBe('—')
   })
 })

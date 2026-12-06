@@ -231,6 +231,8 @@ label.btn:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; 
 }
 .projector-img { width: 100%; height: 100%; object-fit: contain; }
 .presenter-ended { color: var(--muted); font-size: 2rem; }
+.projector-interactive { width: 100%; height: 100%; }
+.projector-interactive .interactive-frame { border: 0; border-radius: 0; }
 .presenter-notice {
   position: fixed;
   right: 16px;
@@ -255,6 +257,8 @@ label.btn:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; 
 }
 .dash-dot.is-online { background: var(--ok); border-color: var(--ok); }
 .dash-stuck { background: var(--warn-soft); }
+.dash-cell { display: inline-flex; align-items: center; gap: 8px; }
+.dash-progress { width: 64px; height: 8px; accent-color: var(--accent); }
 .dash-flag { color: var(--warn); }
 
 /* Presenter: the full-screen button sits in a corner, quiet until needed. */
@@ -302,3 +306,19 @@ label.btn:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; 
 .notes-list { list-style: none; margin: 0 0 12px; padding: 0; overflow-y: auto; min-height: 0; flex: 1 1 auto; }
 .notes-list li { padding: 8px 0; border-bottom: 1px solid var(--border); }
 .notes-line, .notes-sub { display: block; }
+
+/* An interactive step in the lesson editor */
+.interactive-settings { display: grid; gap: 12px; }
+.interactive-file { display: inline-flex; gap: 8px; align-items: baseline; }
+.interactive-howto { display: grid; gap: 8px; }
+.interactive-howto p { margin: 0; }
+.interactive-prompt {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  user-select: all;
+}
+.interactive-try { display: grid; gap: 8px; }
+.interactive-try p { margin: 0; }
+.interactive-try .interactive-frame { height: min(70vh, 640px); }

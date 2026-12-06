@@ -151,6 +151,25 @@ export interface DashboardCell {
   seconds: number
 }
 
+/** What an interactive page did since the last report (`POST /api/student/steps/report`):
+ *  `progress` (0 to 1) and `score` are the last ones; `completed` is sent only as true; `events`
+ *  (at most 50), `dropped` (events not sent) and `seconds` (0 to 120 on screen) add up. */
+export interface StepReport {
+  progress?: number
+  score?: { points: number; max: number }
+  completed?: true
+  events?: { name: string; data: unknown }[]
+  dropped?: number
+  seconds?: number
+}
+
+/** `POST /api/teacher/lessons/{lid}/interactives`: the stored page and its original name. */
+export interface InteractiveUpload {
+  file: string
+  name: string
+  size: number
+}
+
 /** One student on the teacher's dashboard. `view_step` is a 0-based step position or null;
  *  `steps` is keyed by step id. */
 export interface DashboardStudent {
@@ -165,7 +184,8 @@ export interface DashboardStudent {
   notes: { filled: number; correct: number } | null
 }
 
-/** The teacher's view of who is where (Task 14 fills it in). */
+/** The teacher's view of who is where. Each step's `summary` and each cell are worded by the
+ *  step's module (`MODULES[type].summaryText` and `Cell`). */
 export interface Dashboard {
   students: DashboardStudent[]
   steps: { id: number; position: number; type: string; title: string; summary: Record<string, unknown> }[]
