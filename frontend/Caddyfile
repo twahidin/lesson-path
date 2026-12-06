@@ -1,0 +1,7 @@
+# Single-page app: every path that is not a file serves index.html, so /teacher/lessons and
+# /join survive a refresh. Railway sets PORT; 8080 is for a local `docker run`.
+:{$PORT:8080}
+root * /srv
+encode gzip
+try_files {path} /index.html
+file_server

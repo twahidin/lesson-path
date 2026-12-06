@@ -10,7 +10,9 @@
 **/*.sqlite*
 **/.env
 **/files
+frontend/node_modules
 frontend/dist
+frontend/test-results
 **/test-results
 **/playwright-report
 **/.DS_Store

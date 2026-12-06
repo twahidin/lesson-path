@@ -140,6 +140,8 @@ export const api = {
     login: (username: string, password: string) =>
       publicRequest<{ token: string }>('POST', '/api/teacher/login', { username, password }),
     me: () => t<TeacherMe>('GET', '/api/teacher/me'),
+    /** The admin's alone (403 otherwise): a copy of the whole database, as a file. */
+    backup: async (): Promise<Blob> => (await send('teacher', 'GET', '/api/teacher/backup')).blob(),
     /** The admin's alone (403 otherwise): the teacher accounts. */
     accounts: {
       list: () => t<TeacherAccount[]>('GET', '/api/teacher/accounts'),

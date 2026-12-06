@@ -26,6 +26,8 @@ export default function AccountsPage() {
   const [error, setError] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<TeacherAccount | null>(null)
   const [deleteBusy, setDeleteBusy] = useState(false)
+  const [backupBusy, setBackupBusy] = useState(false)
+  const [backupError, setBackupError] = useState(false)
   const alive = useRef(true)
 
   const reload = useCallback(async () => {
@@ -76,6 +78,24 @@ export default function AccountsPage() {
     }
   }
 
+  async function downloadBackup() {
+    setBackupBusy(true)
+    setBackupError(false)
+    try {
+      const blob = await api.teacher.backup()
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `tlp-${new Date().toISOString().slice(0, 16).replace(/[-:]/g, '').replace('T', '-')}.sqlite`
+      link.click()
+      URL.revokeObjectURL(url)
+    } catch {
+      if (alive.current) setBackupError(true)
+    } finally {
+      if (alive.current) setBackupBusy(false)
+    }
+  }
+
   const ready = username.trim() !== '' && password !== '' && !busy
 
   return (
@@ -111,6 +131,19 @@ export default function AccountsPage() {
         <button type="submit" className="btn btn-primary" disabled={!ready}>Add teacher</button>
         {error && <p role="alert" className="error basis-full">{error}</p>}
       </form>
+
+      <section className="card row" aria-labelledby="backup-h">
+        <h2 id="backup-h" className="basis-full card-title">Backup</h2>
+        <p className="muted grow">
+          A copy of the whole database. Download one before pushing a change that adds a migration.
+        </p>
+        <button type="button" className="btn" disabled={backupBusy} onClick={() => void downloadBackup()}>
+          Download a backup
+        </button>
+        {backupError && (
+          <p role="alert" className="error basis-full">The backup could not be downloaded. Try again.</p>
+        )}
+      </section>
 
       {loadError && <p role="alert" className="error">Couldn't load the teachers. Reload to try again.</p>}
       {rows && (
