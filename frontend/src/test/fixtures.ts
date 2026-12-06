@@ -1,4 +1,4 @@
-import type { TeacherHandout } from '../features/handout/types'
+import type { StudentHandoutData, TeacherHandout } from '../features/handout/types'
 import type { LessonDetail } from '../lib/types'
 
 export const slide = (position: number, notes = '') => ({
@@ -46,4 +46,24 @@ export const handoutView: TeacherHandout = {
     { id: 30, section_id: 5, number: 3, answers: ['for loop'], match_case: false, code: false, answered: 0 },
     { id: 31, section_id: 6, number: 4, answers: [], match_case: true, code: false, answered: 0 },
   ],
+}
+
+/** The handout as a student sees it (`GET /api/student/handout`): blank 30 ("Blank 1") in
+ *  section Loops, tied to slides 2 and 3; blank 31 ("Blank 2", a code blank) in section
+ *  Functions, tied to slide 4. Nothing typed yet, answers not released. */
+export const studentHandout: StudentHandoutData = {
+  version: 1,
+  sections: [
+    {
+      id: 5, heading: 'Loops', slides: [2, 3],
+      blocks: [{ t: 'p', runs: [{ id: 1, text: 'Use a ' }, { blank: 30 }, { id: 2, text: ' loop to repeat.' }] }],
+    },
+    {
+      id: 6, heading: 'Functions', slides: [4],
+      blocks: [{ t: 'p', runs: [{ id: 3, text: 'Define one with ' }, { blank: 31 }] }],
+    },
+  ],
+  blanks: [{ id: 30, code: false }, { id: 31, code: true }],
+  answers: {},
+  released: false,
 }

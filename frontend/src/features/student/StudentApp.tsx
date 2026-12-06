@@ -1,4 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { HandoutContext } from '../handout/HandoutContext'
+import { useHandout } from '../handout/useHandout'
 import { api, ApiError } from '../../lib/api'
 import { getStudentMe } from '../../lib/auth'
 import { usePreloadSlides } from '../../lib/preload'
@@ -8,6 +11,7 @@ import type { MemberSnapshot, RunSnapshot, StudentState } from '../../lib/types'
 import { isStepType, MODULES } from '../../modules/registry'
 import { accessOf, viewPosition } from './access'
 import DoneScreen from './DoneScreen'
+import NotesPanel from './NotesPanel'
 import StepBar from './StepBar'
 import TimerTile from './TimerTile'
 import WaitingScreen from './WaitingScreen'
@@ -15,9 +19,12 @@ import WaitingScreen from './WaitingScreen'
 export default function StudentApp() {
   const { run, me, runId, ended, offline, className, serverOffsetMs, polls, apply } = useStudentPoll()
   const who = getStudentMe()
+  // Where the lesson puts its header controls (the Notes button): the header is here, the
+  // handout's state is in Lesson.
+  const [headerSlot, setHeaderSlot] = useState<HTMLElement | null>(null)
 
   let body
-  if (run && me) body = <Lesson key={run.id} run={run} me={me} polls={polls} apply={apply} />
+  if (run && me) body = <Lesson key={run.id} run={run} me={me} polls={polls} apply={apply} headerSlot={headerSlot} />
   else if (runId !== null) body = <WaitingScreen message="Loading your lesson" />
   else if (ended) body = <WaitingScreen message="The lesson has ended" />
   else body = <WaitingScreen message="Waiting for your teacher to start the lesson" />
@@ -27,6 +34,7 @@ export default function StudentApp() {
       <header className="learn-head">
         <span className="learn-brand">{PRODUCT_NAME}</span>
         <span className="muted">{[className || who?.className, who?.name].filter(Boolean).join(' · ')}</span>
+        <span className="learn-head-actions" ref={setHeaderSlot} />
         {run?.timer && <TimerTile timer={run.timer} serverOffsetMs={serverOffsetMs} />}
       </header>
       {offline && <p className="learn-offline" role="status">Connection lost. Trying again.</p>}
@@ -35,11 +43,12 @@ export default function StudentApp() {
   )
 }
 
-function Lesson({ run, me, polls, apply }: {
+function Lesson({ run, me, polls, apply, headerSlot }: {
   run: RunSnapshot
   me: MemberSnapshot
   polls: number
   apply(partial: Partial<StudentState>): void
+  headerSlot: HTMLElement | null
 }) {
   // A finished step the student chose to look at again, instead of where they are.
   const [lookBack, setLookBackRaw] = useState<number | null>(null)
@@ -52,6 +61,12 @@ function Lesson({ run, me, polls, apply }: {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const sent = useRef(new Set<number>())
+  // The handout, held once for the whole lesson: the slides view and the Notes panel share it, and
+  // it outlives every step change.
+  const handout = useHandout(run)
+  const [notesOpen, setNotesOpen] = useState(false)
+  const notesButton = useRef<HTMLButtonElement>(null)
+  const notesId = useId()
 
   const stretch = run.stretch
   // What the class is doing: the stretch's bounds when one is open, else the teacher's step.
@@ -69,6 +84,12 @@ function Lesson({ run, me, polls, apply }: {
   const atDone = stretch !== null && position === stretch.last + 1 && looking === null
   const shown = atDone ? null : (looking ?? position)
   const step = shown === null ? undefined : run.steps[shown]
+  // A slides step shows the handout itself; any other screen (an interactive, the Done screen)
+  // offers it from the Notes button, since blanks may be filled in at any time.
+  const slidesStep = step?.type === 'slides'
+  const notesHere = run.handout !== null && !slidesStep
+  if (notesOpen && !notesHere) setNotesOpen(false)
+  const notesShown = notesOpen && notesHere
 
   // Mark a step opened the first time it is on screen. A 409 (the lesson just ended) is
   // nothing to act on; a failure that never reached the server may be retried.
@@ -124,9 +145,11 @@ function Lesson({ run, me, polls, apply }: {
     main = (
       <section className="learn-step">
         <h2 ref={headingRef} tabIndex={-1}>{step.title}</h2>
+        {/* Keyed by step so each step's view starts afresh, except that consecutive slides steps
+            share one view: the handout inside keeps the blank being typed in, and its place. */}
         {View
-          ? <View key={step.id} step={step} run={run} following={stretch === null && looking === null}
-              access={access} />
+          ? <View key={slidesStep ? 'slides' : step.id} step={step} run={run}
+              following={stretch === null && looking === null} access={access} />
           : <p className="muted">This kind of step is not supported on this device.</p>}
         <div className="learn-controls">
           {looking !== null ? (
@@ -150,13 +173,29 @@ function Lesson({ run, me, polls, apply }: {
     )
   }
 
+  const notesToggle = notesHere && headerSlot && createPortal(
+    <button type="button" ref={notesButton} className="btn btn-small" aria-expanded={notesShown}
+      aria-controls={notesShown ? notesId : undefined} onClick={() => setNotesOpen((v) => !v)}>
+      Notes
+    </button>,
+    headerSlot,
+  )
+
   return (
-    <>
-      <StepBar run={run} shown={shown} disabled={busy} onReview={setLookBack}
-        onOpen={(i) => { if (i === position) { if (looking !== null) setLookBack(null) } else void go(i) }} />
-      <p className="sr-only" aria-live="polite">{announcement}</p>
-      {error && <p className="error" role="alert">{error}</p>}
-      {main}
-    </>
+    <HandoutContext.Provider value={handout}>
+      {notesToggle}
+      <div className={notesShown ? 'learn-body learn-with-notes' : 'learn-body'}>
+        <div className="learn-main">
+          <StepBar run={run} shown={shown} disabled={busy} onReview={setLookBack}
+            onOpen={(i) => { if (i === position) { if (looking !== null) setLookBack(null) } else void go(i) }} />
+          <p className="sr-only" aria-live="polite">{announcement}</p>
+          {error && <p className="error" role="alert">{error}</p>}
+          {main}
+        </div>
+        {notesShown && (
+          <NotesPanel id={notesId} onClose={() => { setNotesOpen(false); notesButton.current?.focus() }} />
+        )}
+      </div>
+    </HandoutContext.Provider>
   )
 }

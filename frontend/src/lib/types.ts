@@ -103,7 +103,8 @@ export interface StepInput {
 }
 
 /** The minimal run snapshot the module views take (Tasks 10 and 11 complete it).
- *  `current_slide` is a 0-based index into `slides`. */
+ *  `current_slide` is a 0-based index into `slides`. `handout` is null when the lesson has none;
+ *  its `version` moves whenever the teacher changes it. A snapshot never carries an answer. */
 export interface RunSnapshot {
   id: number
   rev: number
@@ -115,6 +116,8 @@ export interface RunSnapshot {
   timer: { ends_at: string; label: string } | null
   steps: Step[]
   slides: { image: string; thumb: string }[]
+  handout: { version: number } | null
+  answers_released: boolean
 }
 
 /** What the student's own row in the run holds (`GET /api/student/state`, `POST /move`).

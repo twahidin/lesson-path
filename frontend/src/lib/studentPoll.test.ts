@@ -8,7 +8,7 @@ import type { MemberSnapshot, RunSnapshot, StudentState } from './types'
 
 const run = (id: number, rev = 0, title = `Run ${id}`): RunSnapshot => ({
   id, rev, status: 'live', title, current_step: 0, current_slide: 0, stretch: null,
-  timer: null, steps: [], slides: [],
+  timer: null, steps: [], slides: [], handout: null, answers_released: false,
 })
 const me = (rev = 0, position: number | null = null): MemberSnapshot => ({ rev, position, bounds: null, opened: [] })
 const state = (s: Partial<StudentState>): StudentState => ({

@@ -12,7 +12,8 @@ export const steps: Step[] = [
 ]
 export const runOf = (over: Partial<RunSnapshot> = {}): RunSnapshot => ({
   id: 9, rev: 0, status: 'live', title: 'Photosynthesis', current_step: 1,
-  current_slide: 1, stretch: null, timer: null, steps, slides, ...over,
+  current_slide: 1, stretch: null, timer: null, steps, slides, handout: null, answers_released: false,
+  ...over,
 })
 export const dashboardOf = (): Dashboard => ({ students: [], steps: [], online: 0, of: 0 })
 

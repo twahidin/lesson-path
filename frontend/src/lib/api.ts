@@ -1,5 +1,6 @@
 import { getToken, onUnauthorized, type Scope } from './auth'
-import type { TeacherHandout } from '../features/handout/types'
+import { clientId } from './drafts'
+import type { AnswerItem, StudentHandoutData, TeacherHandout } from '../features/handout/types'
 import type {
   ClassDetail, ClassSummary, LessonDetail, LessonSummary, LiveRunRow, MemberSnapshot, RunLive,
   RunSnapshot, Step, StepInput, StudentRow, StudentState, TeacherAccount, TeacherMe,
@@ -134,6 +135,16 @@ export const api = {
     /** 204. 409 when no lesson is live; 404 for a step that is not in the lesson. */
     opened: (stepId: number) =>
       request<void>('student', 'POST', '/api/student/opened', { step_id: stepId }),
+    /** The live run's handout with the student's own answers (`results` once released). 409 when
+     *  no lesson is live; 404 when the lesson has no handout. */
+    handout: () => request<StudentHandoutData>('student', 'GET', '/api/student/handout'),
+    /** Saves blanks, at most 100: `{saved, ignored}` by blank id (ignored: this tab already saved a
+     *  later seq). 409 once the grace after the end or the release is over; 422 refuses the whole
+     *  batch (a blank the handout no longer has). `init` lets a page that is going away send it
+     *  with `keepalive`; the bearer is attached as for any request. */
+    saveAnswers: (items: AnswerItem[], init?: RequestInit) =>
+      request<{ saved: number[]; ignored: number[] }>(
+        'student', 'POST', '/api/student/handout/answers', { client: clientId(), answers: items }, init),
   },
 
   /** The teacher's console: ids go in the URL path, never a body or query string. */

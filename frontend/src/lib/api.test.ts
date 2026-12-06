@@ -64,6 +64,22 @@ describe('api.student calls', () => {
       ['POST', '/api/student/opened', { step_id: 9 }, 'Bearer s'],
     ])
   })
+
+  it('handout reads the handout; saveAnswers posts the tab\'s client with the items, keepalive when asked', async () => {
+    const seen = recordAll()
+    setStudentToken('s')
+    await api.student.handout()
+    const items = [{ blank_id: 30, value: 'for', seq: 5 }]
+    await api.student.saveAnswers(items)
+    await api.student.saveAnswers(items, { keepalive: true })
+    const client = sessionStorage.getItem('tlp.client')
+    expect(client).toMatch(/^[A-Za-z0-9_-]{8,64}$/)
+    expect(seen.map((s) => [s.method, s.url, s.json, s.authorization, s.raw.keepalive])).toEqual([
+      ['GET', '/api/student/handout', null, 'Bearer s', false],
+      ['POST', '/api/student/handout/answers', { client, answers: items }, 'Bearer s', false],
+      ['POST', '/api/student/handout/answers', { client, answers: items }, 'Bearer s', true],
+    ])
+  })
 })
 
 describe('api.teacher', () => {

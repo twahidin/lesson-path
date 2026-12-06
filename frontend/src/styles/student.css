@@ -45,7 +45,8 @@
 .learn { max-width: 1180px; margin: 0 auto; padding: 16px 24px 32px; }
 .learn-head { display: flex; align-items: center; gap: 16px; margin-bottom: 12px; }
 .learn-brand { font-family: var(--display); font-weight: 600; color: var(--heading); }
-.learn-head .timer-tile { margin-left: auto; }
+/* The lesson's header controls (the Notes button), pushed right; the timer sits after them. */
+.learn-head-actions { margin-left: auto; display: flex; align-items: center; gap: 12px; }
 .learn-offline {
   margin: 0 0 12px;
   padding: 8px 12px;
@@ -90,6 +91,46 @@ button.stepbar-step:focus-visible { outline: 3px solid var(--accent); outline-of
   border-radius: var(--radius);
 }
 .slide-pager { display: flex; align-items: center; justify-content: center; gap: 16px; }
+
+/* A slides step with a handout: the notes, with the slide beside them on request. */
+.slide-notes-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
+.slide-notes-bar .slide-pager { justify-content: flex-start; }
+.slide-notes-bar .sh-status { margin-left: auto; }
+.slide-notes { display: grid; gap: 16px; }
+.slide-notes.slide-shown { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); align-items: start; }
+.slide-notes-slide .slide-img { max-height: none; }
+.slide-notes .sh { max-height: calc(100vh - 250px); max-height: calc(100dvh - 250px); min-height: 240px; }
+@media (max-width: 800px) {
+  .slide-notes.slide-shown { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* The Notes panel: the handout beside a step that is not slides. */
+.learn-with-notes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 420px);
+  gap: 20px;
+  align-items: start;
+}
+.notes-panel {
+  position: sticky;
+  top: 12px;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.notes-panel-head { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+.notes-panel-head h2 { margin: 0; font-size: 1.25rem; }
+.notes-panel-head h2:focus { outline: none; }
+.notes-panel-head .btn { margin-left: auto; }
+.notes-panel .sh { flex: 1; min-height: 0; }
+@media (max-width: 800px) {
+  .learn-with-notes { grid-template-columns: minmax(0, 1fr); }
+}
 
 .timer-tile {
   display: inline-flex;

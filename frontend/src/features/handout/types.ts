@@ -47,3 +47,22 @@ export interface HandoutSummary {
   sections: number
   blanks: number
 }
+
+/** `GET /api/student/handout`: the live run's handout as a student sees it. `blanks` are in
+ *  reading order ("Blank n" is index + 1). `answers` holds the student's own saved values by blank
+ *  id. `results` (every blank) comes only once the teacher has released the answers. */
+export interface StudentHandoutData {
+  version: number
+  sections: Pick<HandoutSection, 'id' | 'heading' | 'slides' | 'blocks'>[]
+  blanks: { id: number; code: boolean }[]
+  answers: Record<string, string>
+  released: boolean
+  results?: Record<string, { correct: boolean; accepted: string[] }>
+}
+
+/** One blank as `POST /api/student/handout/answers` takes it. */
+export interface AnswerItem {
+  blank_id: number
+  value: string
+  seq: number
+}

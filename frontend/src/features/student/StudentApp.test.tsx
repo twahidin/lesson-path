@@ -2,9 +2,11 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, it } from 'vitest'
+import type { StudentHandoutData } from '../handout/types'
 import { BASE } from '../../lib/api'
 import { setStudentMe, setStudentToken } from '../../lib/auth'
 import type { MemberSnapshot, RunSnapshot, Step } from '../../lib/types'
+import { studentHandout } from '../../test/fixtures'
 import { ORIGIN, server } from '../../test/msw'
 import StudentApp from './StudentApp'
 
@@ -17,7 +19,7 @@ const steps: Step[] = [
 ]
 const runOf = (over: Partial<RunSnapshot> = {}): RunSnapshot => ({
   id: 1, rev: 0, status: 'live', title: 'Photosynthesis', current_step: 1,
-  current_slide: 2, stretch: null, timer: null, steps, slides, ...over,
+  current_slide: 2, stretch: null, timer: null, steps, slides, handout: null, answers_released: false, ...over,
 })
 const meOf = (over: Partial<MemberSnapshot> = {}): MemberSnapshot => ({ rev: 0, position: null, bounds: null, opened: [], ...over })
 
@@ -29,6 +31,9 @@ interface World {
   moveStatus: number
   /** Statuses for successive /opened posts; 204 once they run out. */
   openStatuses: number[]
+  handout: StudentHandoutData
+  /** Bodies of /handout/answers posts. */
+  saves: { answers: { blank_id: number; value: string }[] }[]
 }
 
 /** Plays the server's side of /state faithfully: `run` and `me` are left out when the rev the
@@ -56,6 +61,12 @@ function serve(world: World) {
       world.me = { ...world.me, rev: world.me.rev + 1, position: b.position, bounds: [first, last] }
       return HttpResponse.json({ me: world.me })
     }),
+    http.get(`${ORIGIN}/api/student/handout`, () => HttpResponse.json(world.handout)),
+    http.post(`${ORIGIN}/api/student/handout/answers`, async ({ request }) => {
+      const b = (await request.json()) as World['saves'][number]
+      world.saves.push(b)
+      return HttpResponse.json({ saved: b.answers.map((a) => a.blank_id), ignored: [] })
+    }),
     http.post(`${ORIGIN}/api/student/opened`, async ({ request }) => {
       world.opens.push(await request.json())
       const status = world.openStatuses.shift() ?? 204
@@ -67,7 +78,10 @@ function serve(world: World) {
 }
 
 function mount(over: Partial<World> = {}) {
-  const world: World = { run: runOf(), me: meOf(), moves: [], opens: [], moveStatus: 200, openStatuses: [], ...over }
+  const world: World = {
+    run: runOf(), me: meOf(), moves: [], opens: [], moveStatus: 200, openStatuses: [],
+    handout: studentHandout, saves: [], ...over,
+  }
   serve(world)
   render(<StudentApp />)
   return world
@@ -393,5 +407,61 @@ describe('StudentApp: the timer and the connection', () => {
     server.use(http.get(`${ORIGIN}/api/student/state`, () => HttpResponse.error()))
     expect(await screen.findByText(/connection/i, {}, { timeout: 6000 })).toBeInTheDocument()
     expect(screen.getByRole('img')).toBeInTheDocument() // the screen stays
+  })
+})
+
+describe('StudentApp: the handout', () => {
+  const vote: Step = { id: 15, position: 5, type: 'vote', title: 'Vote', settings: {} }
+  const withVote = [...steps, vote]
+  const handout = { version: 1 }
+
+  it('on a step that is not slides, a Notes button in the header opens the notes beside it', async () => {
+    const user = userEvent.setup()
+    mount({ run: runOf({ steps: withVote, current_step: 4, handout }) })
+    await screen.findByRole('heading', { name: 'Vote' })
+    const notes = await screen.findByRole('button', { name: 'Notes' })
+    expect(notes.closest('header')).not.toBeNull()
+    expect(notes).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('complementary')).toBeNull()
+    await user.click(notes)
+    const panel = screen.getByRole('complementary', { name: 'Notes' })
+    expect(notes).toHaveAttribute('aria-expanded', 'true')
+    expect(await within(panel).findByRole('textbox', { name: 'Blank 1' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Vote' })).toBeInTheDocument() // the step stays
+    await user.click(within(panel).getByRole('button', { name: 'Close notes' }))
+    expect(screen.queryByRole('complementary')).toBeNull()
+    expect(document.activeElement).toBe(notes)
+  })
+
+  it('with no handout there is no Notes button', async () => {
+    mount({ run: runOf({ steps: withVote, current_step: 4 }) })
+    await screen.findByRole('heading', { name: 'Vote' })
+    expect(screen.queryByRole('button', { name: 'Notes' })).toBeNull()
+  })
+
+  it('on a slides step the notes are on the page and there is no Notes button', async () => {
+    mount({ run: runOf({ handout }) })
+    expect(await screen.findByRole('textbox', { name: 'Blank 1' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Show slide' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Notes' })).toBeNull()
+  })
+
+  it('the Done screen has a Notes button: the handout can be filled in at any time', async () => {
+    mount({ run: runOf({ stretch: { first: 1, last: 2 }, handout }), me: meOf({ rev: 1, position: 3, bounds: [1, 2] }) })
+    await screen.findByRole('heading', { name: 'Done. Wait for the class.' })
+    expect(await screen.findByRole('button', { name: 'Notes' })).toBeInTheDocument()
+  })
+
+  it('a blank being typed in keeps its focus when the teacher moves to the next slides step', async () => {
+    const user = userEvent.setup()
+    const world = mount({ run: runOf({ handout }) })
+    const blank = await screen.findByRole('textbox', { name: 'Blank 1' })
+    await user.click(blank)
+    await user.keyboard('fo')
+    world.run = runOf({ rev: 1, current_step: 2, current_slide: 3, handout })
+    await screen.findByRole('heading', { name: 'Practise' }, { timeout: 3000 })
+    expect(document.activeElement).toBe(blank)
+    expect(blank).toHaveValue('fo')
+    await waitFor(() => expect(world.saves.at(-1)?.answers).toEqual([{ blank_id: 30, value: 'fo', seq: expect.any(Number) }]))
   })
 })
