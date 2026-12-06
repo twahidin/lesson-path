@@ -29,12 +29,17 @@ from app.core.errors import UserFacingError
 
 NOT_DOCX = "That file couldn't be read as a Word document (.docx)."
 OLD_DOC = "That is an old Word file (.doc). Save it as .docx in Word and upload it again."
+PROTECTED = (
+    "That Word file is protected by a password or a sensitivity label. "
+    "Remove the protection in Word, save it, and upload it again."
+)
 TOO_LARGE = "That Word file is too large to read."
 NO_ANSWERS = "No answers were found. Highlight each answer in Word, then upload again."
 NOT_SHOWN = "[picture not shown]"
 EQUATION = "[equation]"
 
 MAX_UNZIPPED_BYTES = 200 * 1024 * 1024
+_ENCRYPTED_PACKAGE = "EncryptedPackage".encode("utf-16-le")
 CONTEXT_CHARS = 40
 BOLD_HEADING_MAX = 80
 MAX_SPAN = 64  # Word allows 63 columns; a larger gridSpan is a broken or hostile file
@@ -106,25 +111,55 @@ def blank_context(block: dict, blank: int) -> tuple[str, str]:
     """The text of `block` (a final JSON block) within 40 characters before and after the run
     `{"blank": blank}`: case-folded, whitespace collapsed, other blanks shown as `_`, and a
     table's cells read row by row. Raises `ValueError` if the blank is not in the block."""
-    before: list[str] = []
-    after: list[str] = []
-    side = before
+    contexts = _contexts(block)
+    if blank not in contexts:
+        raise ValueError(f"blank {blank} is not in this block")
+    return contexts[blank]
+
+
+def _contexts(block: dict) -> dict[int, tuple[str, str]]:
+    """Every blank's context in one pass, so the work is linear in the block's length.
+
+    The block's text is folded once (whitespace collapsed, case-folded, every blank as `_`),
+    noting where each blank's `_` lands. Folding the text before a blank on its own gives that
+    fold up to the `_`, less one trailing space (the fold has no double spaces), and likewise
+    after it; so each context is cut from at most 41 characters either side of the `_`."""
+    parts: list[str] = []
+    length = 0
+    space = False  # whitespace seen since the last character written
+    places: dict[int, int] = {}
     for run in _context_runs(block):
         if run is None or "br" in run:
-            side.append(" ")
-        elif "blank" in run:
-            if run["blank"] == blank and side is before:
-                side = after
-            else:
-                side.append("_")
+            space = True
+            continue
+        blank = run.get("blank")
+        if blank is not None:
+            words: list[str] = ["_"]
+            lead = trail = False
         else:
-            side.append(run.get("text", ""))
-    if side is before:
-        raise ValueError(f"blank {blank} is not in this block")
-    return (
-        _fold("".join(before))[-CONTEXT_CHARS:].lstrip(),
-        _fold("".join(after))[:CONTEXT_CHARS].rstrip(),
-    )
+            text = run.get("text", "")
+            if not text:
+                continue
+            words, lead, trail = text.split(), text[0].isspace(), text[-1].isspace()
+        space = space or lead
+        for n, word in enumerate(words):
+            if (space or n) and length:
+                parts.append(" ")
+                length += 1
+            if blank is not None:
+                places.setdefault(blank, length)
+            word = word.casefold()
+            parts.append(word)
+            length += len(word)
+            space = False
+        space = space or trail
+    folded = "".join(parts)
+    out: dict[int, tuple[str, str]] = {}
+    for blank, at in places.items():
+        before = folded[max(0, at - CONTEXT_CHARS - 1) : at].rstrip()
+        after = folded[at + 1 : at + CONTEXT_CHARS + 2].lstrip()
+        out[blank] = (before[-CONTEXT_CHARS:].lstrip(), after[:CONTEXT_CHARS].rstrip())
+    return out
 
 
 # ---------------------------------------------------------------------------------------------
@@ -134,6 +169,10 @@ def blank_context(block: dict, blank: int) -> tuple[str, str]:
 def _open(data: bytes):
     """python-docx's `Document`, after the checks that must come before any parsing."""
     if data[:4] == b"\xd0\xcf\x11\xe0":
+        # An OLE compound file: an old .doc, or a .docx that Office encrypted (a password or a
+        # sensitivity label), which it stores in an `EncryptedPackage` stream.
+        if _ENCRYPTED_PACKAGE in data:
+            raise DocxError(PROTECTED)
         raise DocxError(OLD_DOC)
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
@@ -857,10 +896,6 @@ def _collapse(text: str) -> str:
     return " ".join(text.split())
 
 
-def _fold(text: str) -> str:
-    return _collapse(text).casefold()
-
-
 # ---------------------------------------------------------------------------------------------
 # Pass 2: sections, code merging and warnings (rules 3, 7, 10)
 
@@ -931,8 +966,9 @@ class _Numberer:
             out = {**block, "runs": self._runs(block["runs"], found)}
         else:
             out = dict(block)
+        contexts = _contexts(out) if found else {}
         for key, blank in found:
-            before, after = blank_context(out, key)
+            before, after = contexts[key]
             self.blanks.append(ReadBlank(key, blank.answers, blank.code, before, after))
         return out
 

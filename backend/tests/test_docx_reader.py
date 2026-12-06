@@ -686,6 +686,26 @@ def test_refusals(data, message):
     assert isinstance(caught.value, UserFacingError)
 
 
+OLE_HEADER = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+
+
+def test_a_protected_word_file_is_refused_with_its_own_message():
+    # Office stores a password- or label-protected .docx as an OLE file with this stream.
+    stream = "EncryptedPackage".encode("utf-16-le")
+    protected = OLE_HEADER + b"\x00" * 504 + stream + b"\x00" * 64
+    with pytest.raises(DocxError) as caught:
+        read_docx(protected)
+    assert caught.value.message == (
+        "That Word file is protected by a password or a sensitivity label. "
+        "Remove the protection in Word, save it, and upload it again."
+    )
+
+    mentioned = OLE_HEADER + b"\x00" * 504 + b"EncryptedPackage" + b"\x00" * 64
+    with pytest.raises(DocxError) as caught:
+        read_docx(mentioned)
+    assert caught.value.message == OLD_DOC
+
+
 def test_zip_bomb_is_refused():
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as z:
@@ -789,6 +809,111 @@ def test_blank_keys_follow_reading_order():
     ]
     headings = [s.heading for s in h.sections]
     assert headings == ["Loops in Python", "Counting loops", "Condition loops"]
+
+
+def _reference_context(block: dict, blank: int) -> tuple[str, str]:
+    """The context by its definition, the slow way: the block's text before and after the
+    blank, each folded on its own (other blanks as `_`), then cut to 40 characters."""
+    cells = [c for row in block["rows"] for c in row] if block["t"] == "table" else [block["runs"]]
+    before: list[str] = []
+    after: list[str] = []
+    side = before
+    for cell in cells:
+        if block["t"] == "table":
+            side.append(" ")
+        for run in cell:
+            if "br" in run:
+                side.append(" ")
+            elif "blank" in run:
+                if run["blank"] == blank and side is before:
+                    side = after
+                else:
+                    side.append("_")
+            else:
+                side.append(run["text"])
+    def fold(parts: list[str]) -> str:
+        return " ".join("".join(parts).split()).casefold()
+
+    return fold(before)[-40:].lstrip(), fold(after)[:40].rstrip()
+
+
+def test_context_matches_its_definition_on_random_blocks():
+    import random
+
+    rng = random.Random(2026)
+    alphabet = ["a", "B", "z", "ß", "İ", "Σ", "_", "/", " ", "  ", "\t", "\u00a0", "\u2028"]
+    alphabet.append("\x1c")  # str.split() whitespace that is not obviously a space
+    for trial in range(300):
+        key = 0
+
+        def runs() -> list[dict]:
+            nonlocal key
+            out: list[dict] = []
+            for _ in range(rng.randint(0, 12)):
+                kind = rng.random()
+                if kind < 0.25:
+                    key += 1
+                    out.append({"blank": key})
+                elif kind < 0.35:
+                    out.append({"br": True})
+                else:
+                    text = "".join(rng.choice(alphabet) for _ in range(rng.randint(1, 30)))
+                    out.append({"id": 0, "text": text})
+            return out
+
+        if trial % 3:
+            block = {"t": "p", "runs": runs()}
+        else:
+            block = {"t": "table", "rows": [[runs() for _ in range(3)] for _ in range(3)]}
+        for k in range(1, key + 1):
+            assert blank_context(block, k) == _reference_context(block, k), (trial, k, block)
+
+
+def _one_big_table(rows: int) -> bytes:
+    doc = DocxBuilder()
+    doc.raw(
+        tbl_xml(
+            *[
+                tr_xml(
+                    tc_xml(p_xml(r_xml(f"term {n}"))),
+                    tc_xml(p_xml(r_xml("means "), r_xml(f"answer {n}", highlight="yellow"))),
+                )
+                for n in range(rows)
+            ]
+        )
+    )
+    return doc.to_bytes()
+
+
+def test_a_table_with_3000_highlighted_rows_reads_in_under_a_second():
+    data = _one_big_table(3000)
+    start = time.perf_counter()
+    h = read_docx(data)
+    elapsed = time.perf_counter() - start
+    assert len(h.blanks) == 3000
+    last = h.blanks[-1]
+    assert (last.before, last.after) == ("eans _ term 2998 means _ term 2999 means", "")
+    assert elapsed < 1.0, f"{elapsed:.2f} s"
+
+
+def test_a_paragraph_with_3000_blanks_reads_in_under_a_second():
+    doc = DocxBuilder()
+    doc.raw(
+        p_xml(
+            *[
+                r_xml(f"word{n} ") + r_xml(f"Ans{n}", highlight="yellow") + r_xml(" ")
+                for n in range(3000)
+            ]
+        )
+    )
+    data = doc.to_bytes()
+    start = time.perf_counter()
+    h = read_docx(data)
+    elapsed = time.perf_counter() - start
+    assert len(h.blanks) == 3000
+    first = h.blanks[0]
+    assert (first.before, first.after) == ("word0", "word1 _ word2 _ word3 _ word4 _ word5 _")
+    assert elapsed < 1.0, f"{elapsed:.2f} s"
 
 
 def _big_handout() -> tuple[bytes, int, int]:
