@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from app.config import settings
-from app.services import files
+from app.services import decks, files
 
 
 def test_put_is_idempotent_and_content_addressed(conn):
@@ -67,3 +67,20 @@ def test_png_is_served_sandboxed(client):
     assert r.headers["content-security-policy"] == "default-src 'none'; sandbox"
     assert r.headers["x-content-type-options"] == "nosniff"
     assert "immutable" in r.headers["cache-control"]
+
+
+@pytest.mark.parametrize("mime", ["image/png", "image/jpeg", "image/gif", "image/webp"])
+def test_each_image_type_is_served_sandboxed(client, mime):
+    sha = files.put(b"bytes for " + mime.encode(), mime)
+    r = client.get(f"/api/files/{sha}")
+    assert r.status_code == 200
+    assert r.headers["content-type"] == mime
+    assert r.headers["content-security-policy"] == "default-src 'none'; sandbox"
+
+
+@pytest.mark.parametrize(
+    "mime", ["text/html", "image/svg+xml", decks.PPTX_MIME]
+)
+def test_other_types_are_not_served(client, mime):
+    sha = files.put(b"bytes for " + mime.encode(), mime)
+    assert client.get(f"/api/files/{sha}").status_code == 404

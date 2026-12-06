@@ -18,7 +18,7 @@ _HEADERS = {
 
 # Only these types are ever served. Anything else (HTML, SVG, the uploaded .pptx) answers 404, so
 # a file that was stored can never run script on the app's origin.
-SERVABLE: frozenset[str] = frozenset({"image/png"})
+SERVABLE: frozenset[str] = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp"})
 
 
 @router.get("/api/files/{sha}")
