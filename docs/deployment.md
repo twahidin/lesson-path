@@ -12,8 +12,27 @@ app runs. Check it with `sqlite3 <file> "PRAGMA integrity_check"` (answers `ok`)
 
 ## Where it is
 
-Not deployed yet. The first deploy fills this in: the Railway workspace and project, the two
-public origins, the commit that is live, and the checks below with their times.
+First deployed 2026-12-07 at 09:53 UTC.
+
+- **Repository:** `twahidin/lesson-path` (public; Railway's GitHub app could not see it while it
+  was private), branch `main`.
+- **Railway:** workspace "Joe Tay's Projects", project `lesson-path`, environment `production`,
+  region `asia-southeast1-eqsg3a` (Singapore) for both services and the volume.
+- **Backend:** `https://backend-production-565ba226.up.railway.app` (target port 8000), volume
+  `backend-volume` (50 GB) at `/data`, health check `/api/health`.
+- **Frontend:** `https://frontend-production-1a95713d.up.railway.app` (target port 8080).
+- **First commit live:** `7016024`.
+- **Checks at 09:54 UTC:**
+  - `/api/health` answered `{"ok": true, "schema": 8, "converter": "libreoffice"}`;
+  - the CORS preflight from the front end's origin answered 200 with that origin, and one from
+    another origin answered 400;
+  - `/` answered `Cache-Control: no-cache`, a `/assets/` file `immutable`, and a missing asset
+    404;
+  - the built bundle points at the backend's origin, and a teacher route without a token
+    answers 401;
+  - the log shows `admin account 'admin' created`.
+- **Not yet checked:** the teacher's own sign-in, converting a real deck on Railway (time not
+  recorded yet), and a student sign-in on a school device on school Wi-Fi.
 
 ## Shape
 
